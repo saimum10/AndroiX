@@ -78,6 +78,12 @@ def main():
         if args.action is None:
             args.action = "first-launch"
 
+        # Opened from the app menu (no terminal): a printed message would be invisible,
+        # so show the first-time setup window and start once it has finished.
+        if args.action == "start" and not actions.initializer.is_initialized(args) and \
+                os.environ.get("DISPLAY") and not sys.stdout.isatty():
+            actions.remote_init_client(args)
+
         if not actions.initializer.is_initialized(args) and \
                 args.action not in ("init", "container", "first-launch", "log", "bugreport", "doctor", "display", "show", "mode", "windows", "input", "clipboard", "audio", "manager", "desktop") \
                 and not (args.action == "app" and args.subaction in ("open", "set-default-handler", "info")):

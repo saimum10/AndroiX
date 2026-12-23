@@ -18802,7 +18802,7 @@ index 0000000..0972ab8
 +	return 64;
 +}
 diff --git a/tools/__init__.py b/tools/__init__.py
-index 095594c..a943bac 100644
+index 095594c..e2358e5 100644
 --- a/tools/__init__.py
 +++ b/tools/__init__.py
 @@ -5,14 +5,32 @@ import sys
@@ -18861,7 +18861,7 @@ index 095594c..a943bac 100644
      try:
          # Parse arguments, set up logging
          args = helpers.arguments()
-@@ -43,6 +66,12 @@ def main():
+@@ -43,15 +66,28 @@ def main():
  
          tools_logging.init(args)
  
@@ -18874,9 +18874,15 @@ index 095594c..a943bac 100644
          dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
          dbus.mainloop.glib.threads_init()
  
-@@ -50,8 +79,9 @@ def main():
+         if args.action is None:
              args.action = "first-launch"
  
++        # Opened from the app menu (no terminal): a printed message would be invisible,
++        # so show the first-time setup window and start once it has finished.
++        if args.action == "start" and not actions.initializer.is_initialized(args) and \
++                os.environ.get("DISPLAY") and not sys.stdout.isatty():
++            actions.remote_init_client(args)
++
          if not actions.initializer.is_initialized(args) and \
 -                args.action not in ("init", "container", "first-launch", "log", "bugreport"):
 -            print('Waydroid is not initialized, run "waydroid init"')
@@ -18886,7 +18892,7 @@ index 095594c..a943bac 100644
              return 0
  
          if args.action == "init":
-@@ -65,7 +95,12 @@ def main():
+@@ -65,7 +101,12 @@ def main():
              actions.upgrade(args)
          elif args.action == "session":
              if args.subaction == "start":
@@ -18900,7 +18906,7 @@ index 095594c..a943bac 100644
              elif args.subaction == "stop":
                  actions.session_manager.stop(args)
              else:
-@@ -87,19 +122,27 @@ def main():
+@@ -87,19 +128,27 @@ def main():
                  logging.info(
                      "Run waydroid {} -h for usage information.".format(args.action))
          elif args.action == "app":
@@ -18937,7 +18943,7 @@ index 095594c..a943bac 100644
          elif args.action == "prop":
              if args.subaction == "get":
                  actions.prop.get(args)
-@@ -122,7 +165,29 @@ def main():
+@@ -122,7 +171,29 @@ def main():
              if actions.initializer.is_initialized(args):
                  actions.app_manager.showFullUI(args)
          elif args.action == "status":
@@ -18968,7 +18974,7 @@ index 095594c..a943bac 100644
          elif args.action == "adb":
              if args.subaction == "connect":
                  helpers.net.adb_connect(args)
-@@ -131,19 +196,28 @@ def main():
+@@ -131,19 +202,28 @@ def main():
              else:
                  logging.info("Run waydroid {} -h for usage information.".format(args.action))
          elif args.action == "log":
@@ -19004,7 +19010,7 @@ index 095594c..a943bac 100644
  
      except KeyboardInterrupt:
          print("\nAborted.")
-@@ -161,7 +235,7 @@ def main():
+@@ -161,7 +241,7 @@ def main():
              return 1
  
          # Hints about the log file (print to stdout only)
