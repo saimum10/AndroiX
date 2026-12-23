@@ -1,0 +1,40 @@
+[Desktop Entry]
+Type=Application
+Name=AndroiX
+GenericName=Android Container
+Exec=androix start
+StartupWMClass=androix
+Comment=Run Android apps in a containerized environment.
+Icon=androix
+Categories=X-WayDroid-App;Utility;
+Actions=manager;show;launcher;settings;stop;initialize;
+X-Purism-FormFactor=Workstation;Mobile;
+
+[Desktop Action manager]
+Name=AndroiX Manager
+Exec=androix manager
+Icon=androix
+
+[Desktop Action show]
+Name=Show AndroiX window
+Exec=androix show
+Icon=androix
+
+[Desktop Action launcher]
+Name=Android Home
+Exec=androix launcher
+Icon=androix
+
+[Desktop Action settings]
+Name=Android Settings
+Exec=androix settings
+Icon=androix
+
+[Desktop Action stop]
+Name=Stop AndroiX
+Exec=androix stop
+Icon=androix
+
+[Desktop Action initialize]
+Name=Initialize AndroiX
+Exec=androix init --client

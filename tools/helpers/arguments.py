@@ -18,10 +18,10 @@ import tools.config
     See tools/helpers/args.py for more information about the args variable. """
 
 def arguments_init(subparser):
-    ret = subparser.add_parser("init", help="set up waydroid specific"
+    ret = subparser.add_parser("init", help="set up androix specific"
                                " configs and install images")
     ret.add_argument("-i", "--images_path",
-                        help="custom path to waydroid images (default in"
+                        help="custom path to android images (default in"
                              " /var/lib/waydroid/images)")
     ret.add_argument("-f", "--force", action="store_true",
                      help="re-initialize configs and images")
@@ -38,7 +38,128 @@ def arguments_init(subparser):
 
 def arguments_status(subparser):
     ret = subparser.add_parser("status",
-                               help="quick check for the waydroid")
+                               help="quick check for androix")
+    ret.add_argument("--json", action="store_true", help="machine-readable output")
+    return ret
+
+def _display_options(ret, restart=False):
+    """Options of the X11 display backend (Phase 4), shared by start and restart."""
+    g = ret.add_argument_group("display (X11 window)")
+    g.add_argument("--size", metavar="WxH", help="initial window size in pixels (default 1280x720)")
+    g.add_argument("--fullscreen", action="store_true", help="open the window fullscreen (F11 toggles)")
+    g.add_argument("--dpi", type=float, metavar="N",
+                   help="override the DPI used for the Android density (default: the X11 DPI)")
+    g.add_argument("--density", type=int, metavar="N",
+                   help="set Android's lcd density directly (120..640; default: derived from the DPI)")
+    g.add_argument("--present", choices=["auto", "shm-fd", "put-image"], default="auto",
+                   help="how frames reach the X server (default auto: zero-copy MIT-SHM when possible)")
+    g.add_argument("--mode", choices=["desktop", "multi"], default=None,
+                   help="window mode: desktop = Android's whole desktop in one window; multi = one window per "
+                        "Android app (saved as your choice; default: the saved one, else desktop)")
+    g.add_argument("--no-show", action="store_true", dest="no_show",
+                   help="start the window hidden; show it later with: androix show")
+    g.add_argument("--no-full-ui", action="store_true", dest="no_full_ui",
+                   help="do not ask Android to draw its full UI after boot")
+    g.add_argument("--no-bridge", action="store_true", dest="no_bridge",
+                   help="testing only: use the Wayland socket in $WAYLAND_DISPLAY instead of androix-bridge")
+
+def arguments_mode(subparser):
+    ret = subparser.add_parser("mode", help="window mode: full desktop (one window) or multi-window "
+                               "(one window per Android app)")
+    ret.add_argument("new_mode", nargs="?", choices=["desktop", "multi", "status"], metavar="MODE",
+                     help="desktop | multi | status (default: status)")
+    ret.add_argument("--no-restart", action="store_true", dest="no_restart",
+                     help="only save the mode and set the Android property; restart yourself later")
+    ret.add_argument("--timeout", type=int, default=300, dest="wait_timeout", metavar="SECONDS",
+                     help="how long to wait for Android to boot again (default 300)")
+    return ret
+
+def arguments_windows(subparser):
+    ret = subparser.add_parser("windows", help="list the X11 windows shown by the bridge (multi-window mode)")
+    ret.add_argument("--json", action="store_true", help="machine-readable output")
+    return ret
+
+def arguments_input(subparser):
+    ret = subparser.add_parser("input", help="keyboard, mouse and hotkey settings; send keys and text",
+                               description="androix input [status] | set KEY VALUE | hotkey ACTION COMBO | reset | "
+                                           "key back|home|recents|menu | type TEXT")
+    ret.add_argument("input_action", nargs="?", choices=["status", "set", "hotkey", "reset", "key", "type"],
+                     default="status", metavar="ACTION")
+    ret.add_argument("values", nargs="*", metavar="VALUE")
+    return ret
+
+
+def arguments_clipboard(subparser):
+    ret = subparser.add_parser("clipboard", help="copy and paste between Android and the PC")
+    ret.add_argument("clip_mode", nargs="?", choices=["status", "both", "to-android", "to-host", "off"],
+                     default="status", metavar="both|to-android|to-host|off")
+    return ret
+
+
+def arguments_audio(subparser):
+    ret = subparser.add_parser("audio", help="sound: status, latency of Android's streams, test tone and microphone",
+                               description="androix audio [status] | latency [--seconds N] | test [--mic]")
+    ret.add_argument("audio_action", nargs="?", choices=["status", "latency", "test"], default="status",
+                     metavar="ACTION")
+    ret.add_argument("--seconds", type=int, default=10, help="how long `latency` watches (1..600)")
+    ret.add_argument("--mic", action="store_true", help="`test`: record two seconds from the microphone")
+    ret.add_argument("--all", action="store_true", help="`status`: list every stream, not only Android's")
+    ret.add_argument("--json", action="store_true", help="`status`: machine-readable output")
+    return ret
+
+
+def arguments_show(subparser):
+    return subparser.add_parser("show", help="bring the AndroiX window back (after closing it)")
+
+def arguments_display(subparser):
+    ret = subparser.add_parser("display", help="X11 display backend: status, probe, test, rendering mode")
+    sub = ret.add_subparsers(title="subaction", dest="subaction")
+    st = sub.add_parser("status", help="window, FPS, bridge CPU use and graphics acceleration status")
+    st.add_argument("--json", action="store_true", help="machine-readable output")
+    pr = sub.add_parser("probe", help="what the X display offers (DPI, MIT-SHM, refresh rate)")
+    pr.add_argument("--json", action="store_true", help="machine-readable output")
+    t = sub.add_parser("test", help="show a synthetic test window for a few seconds (no Android needed)")
+    t.add_argument("--seconds", type=int, default=5, help="duration (default 5)")
+    t.add_argument("--size", metavar="WxH", help="window size")
+    t.add_argument("--present", choices=["auto", "shm-fd", "put-image"], default="auto")
+    t.add_argument("--uncapped", action="store_true", help="draw as fast as possible (throughput test)")
+    sw = sub.add_parser("software-render",
+                        help="force Android's software renderer (root): the plain wl_shm path, no GPU node")
+    sw.add_argument("mode", choices=["on", "off", "status"])
+    return ret
+
+def arguments_start(subparser):
+    ret = subparser.add_parser("start", help="start the session and the Android container, "
+                               "wait until Android has booted")
+    ret.add_argument("--headless", action="store_true",
+                     help="boot Android without any display (default: show it in an X11 window)")
+    _display_options(ret)
+    ret.add_argument("--no-wait", action="store_true", dest="no_wait",
+                     help="return as soon as the session process is started")
+    ret.add_argument("--timeout", type=int, default=300, dest="wait_timeout", metavar="SECONDS",
+                     help="how long to wait for Android to boot (default 300)")
+    return ret
+
+def arguments_stop(subparser):
+    ret = subparser.add_parser("stop", help="stop the session and the Android container")
+    ret.add_argument("--timeout", type=int, default=90, dest="wait_timeout", metavar="SECONDS",
+                     help="how long to wait for the container to stop (default 90)")
+    return ret
+
+def arguments_restart(subparser):
+    ret = subparser.add_parser("restart", help="stop, then start again (keeps headless mode)")
+    ret.add_argument("--headless", action="store_true", help="restart without a display")
+    _display_options(ret, restart=True)
+    ret.add_argument("--no-wait", action="store_true", dest="no_wait",
+                     help="return as soon as the session process is started")
+    ret.add_argument("--timeout", type=int, default=300, dest="wait_timeout", metavar="SECONDS",
+                     help="how long to wait for Android to boot (default 300)")
+    return ret
+
+def arguments_doctor(subparser):
+    from tools import doctor
+    ret = subparser.add_parser("doctor", help="check kernel (binder), dependencies, services and permissions")
+    doctor.add_arguments(ret)
     return ret
 
 def arguments_upgrade(subparser):
@@ -48,17 +169,23 @@ def arguments_upgrade(subparser):
     return ret
 
 def arguments_log(subparser):
-    ret = subparser.add_parser("log", help="follow the waydroid logfile")
+    ret = subparser.add_parser("log", help="follow the androix logfile")
     ret.add_argument("-n", "--lines", default="60",
                      help="count of initial output lines")
     ret.add_argument("-c", "--clear", help="clear the log",
                      action="store_true", dest="clear_log")
+    ret.add_argument("--session", action="store_true", dest="session_log",
+                     help="show the session log (~/.local/state/androix/session.log) instead of the engine log")
+    ret.add_argument("--no-follow", action="store_true", dest="no_follow",
+                     help="print the last lines and exit")
     return ret
 
 def arguments_session(subparser):
     ret = subparser.add_parser("session", help="session controller")
     sub = ret.add_subparsers(title="subaction", dest="subaction")
-    sub.add_parser("start", help="start session")
+    start = sub.add_parser("start", help="start session")
+    start.add_argument("--headless", action="store_true",
+                       help="do not require or bind a display socket (also: ANDROIX_HEADLESS=1)")
     sub.add_parser("stop", help="stop session")
     return ret
 
@@ -78,6 +205,16 @@ def arguments_app(subparser):
     install = sub.add_parser(
         "install", help="push a single package to the container and install it")
     install.add_argument('PACKAGE', help="path to apk file")
+    update = sub.add_parser("update", help="install a newer APK over an installed app (keeps its data)")
+    update.add_argument('PACKAGE', help="path to apk file")
+    clear = sub.add_parser("clear", help="delete all data of an app")
+    clear.add_argument('PACKAGE', help="package name")
+    clear.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    info = sub.add_parser("info", help="details of an installed app, or of an .apk file")
+    info.add_argument('PACKAGE', help="package name or path to apk file")
+    opened = sub.add_parser("open", help="install .apk files and notify (used by the file manager)")
+    opened.add_argument('FILES', nargs="+", help="apk files")
+    sub.add_parser("set-default-handler", help="make AndroiX the default program for .apk files")
     remove = sub.add_parser(
         "remove", help="remove single app package from the container")
     remove.add_argument('PACKAGE', help="package name of app to remove")
@@ -86,7 +223,72 @@ def arguments_app(subparser):
     intent = sub.add_parser("intent", help="start single application")
     intent.add_argument('ACTION', help="action name")
     intent.add_argument('URI', help="data uri")
-    sub.add_parser("list", help="list installed applications")
+    listing = sub.add_parser("list", help="list installed applications")
+    listing.add_argument("--json", action="store_true", help="machine-readable output")
+    listing.add_argument("--user", action="store_true",
+                         help="every app you installed (also those without a launcher icon)")
+    return ret
+
+def arguments_settings(subparser):
+    from tools.helpers.pm import SETTINGS_PAGES
+    ret = subparser.add_parser("settings", help="open Android Settings")
+    ret.add_argument("page", nargs="?", choices=list(SETTINGS_PAGES), default="main", metavar="PAGE",
+                     help=" | ".join(SETTINGS_PAGES))
+    ret.add_argument("--package", help="open the settings page of this app")
+    return ret
+
+def arguments_launcher(subparser):
+    ret = subparser.add_parser("launcher", help="show Android's home screen; list or choose the default launcher")
+    ret.add_argument("launcher_action", nargs="?", choices=["show", "list", "set-default"], default="show",
+                     metavar="ACTION", help="show | list | set-default")
+    ret.add_argument("component", nargs="?", help="set-default: package/activity from `launcher list`")
+    return ret
+
+def arguments_profile(subparser):
+    ret = subparser.add_parser("profile", help="Vanilla / Google Services image profiles, each with its own apps "
+                               "and data")
+    sub = ret.add_subparsers(title="subaction", dest="subaction")
+    listing = sub.add_parser("list", help="profiles and which one is active (default)")
+    listing.add_argument("--json", action="store_true", help="machine-readable output")
+    add = sub.add_parser("add", help="download, verify and set up another profile (root)")
+    add.add_argument("name", choices=["vanilla", "gapps"])
+    add.add_argument("-c", "--system_channel", help="custom system OTA channel URL")
+    add.add_argument("-v", "--vendor_channel", help="custom vendor OTA channel URL")
+    add.add_argument("-r", "--rom_type", help="rom type (default: lineage)")
+    add.add_argument("--force", action="store_true", help="download the images of an inactive profile again")
+    switch = sub.add_parser("switch", help="make another profile the active one (root, AndroiX stopped)")
+    switch.add_argument("name", choices=["vanilla", "gapps", "foss", "custom"])
+    switch.add_argument("--backup", action="store_true", help="back up the profile being left first")
+    switch.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    verify = sub.add_parser("verify", help="compare a profile's images with the recorded checksums")
+    verify.add_argument("name", nargs="?", choices=["vanilla", "gapps", "foss", "custom"])
+    verify.add_argument("--record", action="store_true", help="record the current images as the reference (root)")
+    backup = sub.add_parser("backup", help="save a profile's app data and system changes (root)")
+    backup.add_argument("name", nargs="?", choices=["vanilla", "gapps", "foss", "custom"])
+    backup.add_argument("--to", metavar="DIR", help="where to put it (default: ~/AndroiX-backups)")
+    restore = sub.add_parser("restore", help="restore a backup; current data is kept aside (root)")
+    restore.add_argument("backup_dir", metavar="BACKUP_DIR")
+    restore.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    remove = sub.add_parser("remove", help="delete an inactive profile (root)")
+    remove.add_argument("name", choices=["vanilla", "gapps", "foss", "custom"])
+    remove.add_argument("--keep-data", action="store_true", dest="keep_data", help="keep the app data")
+    remove.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    sub.add_parser("certify", help="Google Services: show the ID to register for Play Protect certification")
+    for command in (add, switch, backup, restore, remove):
+        command.add_argument("--user", help="whose app data (default: the user who ran sudo)")
+    return ret
+
+def arguments_manager(subparser):
+    return subparser.add_parser("manager", help="open the AndroiX Manager window (GTK4)")
+
+def arguments_desktop(subparser):
+    ret = subparser.add_parser("desktop", help="GNOME app icons and autostart")
+    sub = ret.add_subparsers(title="subaction", dest="subaction")
+    sub.add_parser("sync", help="make the app icons match the apps installed in Android")
+    listing = sub.add_parser("list", help="list the app icons")
+    listing.add_argument("--json", action="store_true", help="machine-readable output")
+    auto = sub.add_parser("autostart", help="start AndroiX when you log in")
+    auto.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
     return ret
 
 def arguments_prop(subparser):
@@ -106,7 +308,7 @@ def arguments_fullUI(subparser):
     return ret
 
 def arguments_firstLaunch(subparser):
-    ret = subparser.add_parser("first-launch", help="start waydroid, prompting to initialize waydroid first if necessary (default)")
+    ret = subparser.add_parser("first-launch", help="start androix, prompting to initialize androix first if necessary (default)")
     return ret
 
 def arguments_shell(subparser):
@@ -137,7 +339,7 @@ def arguments_bugreport(subparser):
     return ret
 
 def arguments():
-    parser = argparse.ArgumentParser(prog="waydroid")
+    parser = argparse.ArgumentParser(prog="androix")
 
     # Other
     parser.add_argument("-V", "--version", action="version",
@@ -159,14 +361,30 @@ def arguments():
     # Actions
     sub = parser.add_subparsers(title="action", dest="action")
 
+    arguments_start(sub)
+    arguments_stop(sub)
+    arguments_restart(sub)
     arguments_status(sub)
+    arguments_doctor(sub)
     arguments_log(sub)
     arguments_init(sub)
     arguments_upgrade(sub)
     arguments_session(sub)
     arguments_container(sub)
     arguments_app(sub)
+    arguments_settings(sub)
+    arguments_launcher(sub)
+    arguments_profile(sub)
+    arguments_manager(sub)
+    arguments_desktop(sub)
     arguments_prop(sub)
+    arguments_show(sub)
+    arguments_mode(sub)
+    arguments_windows(sub)
+    arguments_input(sub)
+    arguments_clipboard(sub)
+    arguments_audio(sub)
+    arguments_display(sub)
     arguments_fullUI(sub)
     arguments_firstLaunch(sub)
     arguments_shell(sub)

@@ -8,3 +8,11 @@ from tools.actions.app_manager import install, remove, launch, list
 from tools.actions.status import print_status
 from tools.actions.prop import get, set
 from tools.actions.bugreport import bugreport
+from tools.actions import runtime
+from tools.actions import display
+from tools.actions import windows
+from tools.actions import inputctl
+from tools.actions import clipctl
+from tools.actions import audioctl
+from tools.actions import appctl
+from tools.actions import profilectl

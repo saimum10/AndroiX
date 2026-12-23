@@ -1,29 +1,19 @@
-Source: waydroid
-Maintainer: Erfan Abdi <erfangplus@gmail.com>
+Source: androix
+Maintainer: Sohan <sohan@localhost>
 Section: misc
 Priority: optional
-Build-Depends: debhelper (>= 10),
-               dh-python,
-               python3,
-               dh-apparmor
-Standards-Version: 4.5.0.3
-Vcs-Browser: https://github.com/waydroid/waydroid
-Vcs-Git: https://github.com/waydroid/waydroid.git
+Build-Depends: debhelper-compat (= 13), dh-python, dh-apparmor, python3, python3-pil, meson, ninja-build,
+ pkg-config, libwayland-dev, libwayland-bin, wayland-protocols, libxcb1-dev, libxcb-shm0-dev,
+ libxcb-randr0-dev, libxcb-keysyms1-dev, zlib1g-dev, libxcb-xkb-dev, libxkbcommon-dev,
+ libxkbcommon-x11-dev, libxcb-imdkit-dev
+Standards-Version: 4.7.0
 
-Package: waydroid
-Architecture: all
-Depends: ${misc:Depends},
-         ${python3:Depends},
-         lxc,
-         python3-gbinder,
-         python3-gi,
-         gir1.2-gtk-3.0,
-         python3-dbus,
-         dbus,
-         polkitd | policykit-1,
-         pipewire-pulse | pulseaudio,
-	 iptables
-Recommends: ca-certificates,
-Description: Android™ application support
- waydroid allows running a separate Android™ environment
- confined to a LXC container.
+Package: androix
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, ${python3:Depends}, lxc, python3-gbinder, python3-gi,
+ gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, python3-dbus, dbus, polkitd, iptables, dnsmasq-base,
+ kmod, iproute2, xdg-utils, pulseaudio-utils, ca-certificates, pipewire-pulse | pulseaudio
+Conflicts: waydroid
+Description: Android apps on an X11 desktop
+ AndroiX runs Android in an LXC container using the Waydroid engine and shows
+ it in native X11 windows.

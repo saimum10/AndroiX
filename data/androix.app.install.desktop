@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install in AndroiX
+NoDisplay=true
+MimeType=application/vnd.android.package-archive
+Exec=androix app open %F
+Icon=androix

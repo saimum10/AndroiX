@@ -66,7 +66,8 @@ session_defaults = {
     "pulse_runtime_path": str(os.environ.get('PULSE_RUNTIME_PATH')),
     "state": "STOPPED",
     "lcd_density": "0",
-    "background_start": "true"
+    "background_start": "true",
+    "multi_windows": "None"
 }
 session_defaults["waydroid_user_state"] = session_defaults["xdg_data_home"] + "/waydroid"
 session_defaults["waydroid_data"] = session_defaults["waydroid_user_state"] + "/data"

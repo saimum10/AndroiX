@@ -1,0 +1,18 @@
+[Unit]
+Description=AndroiX X11 display bridge (shows Android in a window)
+Documentation=file:///usr/share/doc/androix/PHASE4_REPORT.md
+PartOf=androix-desktop.service
+After=graphical-session.target
+
+[Service]
+# androix-bridge sends READY=1 once its Wayland socket exists
+Type=notify
+NotifyAccess=main
+# Needs DISPLAY (and XAUTHORITY) in the user manager's environment. GNOME on Xorg imports them; otherwise run once per login:
+#   systemctl --user import-environment DISPLAY XAUTHORITY
+# Optional per-user settings, e.g. ANDROIX_BRIDGE_ARGS="--size 1600x900 --fullscreen"
+EnvironmentFile=-%h/.config/androix/bridge.conf
+ExecStart=/usr/lib/androix/bin/androix-bridge --socket androix-0 --stats-file %t/androix-bridge.stats.json $ANDROIX_BRIDGE_ARGS
+# A closed window only hides it; the process ends on SIGTERM or when the X server goes away
+Restart=no
+TimeoutStopSec=15

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AndroiX Manager
+Comment=Start and stop AndroiX, manage apps and profiles
+Exec=androix manager
+Icon=androix
+StartupWMClass=id.androix.Manager
+StartupNotify=true
+Categories=Utility;X-WayDroid-App;
+Keywords=android;apk;

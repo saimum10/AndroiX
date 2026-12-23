@@ -1,0 +1,17 @@
+[Unit]
+Description=AndroiX session (Android runtime for this user, headless)
+Conflicts=androix-desktop.service
+After=dbus.socket
+
+[Service]
+Type=simple
+# Headless session (no display). For Android in an X11 window use androix-desktop.service instead.
+# Optional per-user settings, e.g. ANDROIX_SESSION_ARGS=--headless
+EnvironmentFile=-%h/.config/androix/session.conf
+ExecStart=/usr/bin/androix session start $ANDROIX_SESSION_ARGS
+# SIGTERM: the engine stops the container through the root service and exits
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

@@ -136,6 +136,11 @@ def init(args):
     if is_initialized(args) and not args.force:
         logging.info("Already initialized")
 
+    if is_initialized(args):
+        # AndroiX Phase 9 (also with -f): never put another image type under the existing app data
+        helpers.profiles.apply()
+        helpers.profiles.guard_init(args)
+
     if not setup_config(args):
         return
 
@@ -173,6 +178,8 @@ def init(args):
     helpers.lxc.setup_host_perms(args)
     helpers.lxc.set_lxc_config(args)
     helpers.lxc.make_base_props(args)
+    if is_initialized(args):
+        helpers.profiles.refresh_active(args)     # AndroiX Phase 9
     if status != "STOPPED":
         try:
             if "running_init_in_service" in args:
@@ -321,7 +328,7 @@ def remote_init_client(args):
             channels_cfg = tools.config.load_channels()
 
             self.set_default_size(600, 250)
-            self.set_icon_name("waydroid")
+            self.set_icon_name("androix")
 
             grid = Gtk.Grid(row_spacing=6, column_spacing=6, margin=10, column_homogeneous=True)
             grid.set_hexpand(True)

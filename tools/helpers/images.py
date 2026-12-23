@@ -145,6 +145,8 @@ def make_prop(args, cfg, full_props_path):
     add_prop("waydroid.host.gid", "group_id")
     add_prop("waydroid.host_data_path", "waydroid_data")
     add_prop("waydroid.background_start", "background_start")
+    if "multi_windows" in cfg:      # AndroiX Phase 5: window mode chosen by `androix start`
+        add_prop("persist.waydroid.multi_windows", "multi_windows")
     props.append("waydroid.xdg_runtime_dir=" + tools.config.defaults["container_xdg_runtime_dir"])
     props.append("waydroid.pulse_runtime_path=" + tools.config.defaults["container_pulse_runtime_path"])
     props.append("waydroid.wayland_display=" + tools.config.defaults["container_wayland_display"])

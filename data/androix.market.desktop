@@ -1,9 +1,8 @@
 [Desktop Entry]
-Name=Waydroid Market
+Name=AndroiX Market
 Comment=Android Market Protocol Handler
-Comment[ru]=Обработчик ссылок Android Market
-Exec=waydroid app intent android.intent.action.VIEW %u
-Icon=waydroid
+Exec=androix app intent android.intent.action.VIEW %u
+Icon=androix
 Type=Application
 Encoding=UTF-8
 Terminal=false

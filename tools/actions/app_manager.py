@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import time
+import types
 import tools.config
 import tools.helpers.props
 import tools.helpers.ipc
@@ -68,8 +69,11 @@ def maybeLaunchLater(args, launchNow):
             logging.error("Failed to unfreeze container. Trying to launch anyways...")
         launchNow()
     except dbus.DBusException:
-        logging.error("Starting waydroid session")
-        tools.actions.session_manager.start(args, launchNow, background=False)
+        # AndroiX: there is no Wayland compositor on X11, so the session is started the way
+        # `androix start` does it (with the X11 bridge); session_manager.start() would fail here.
+        start_args = types.SimpleNamespace(headless=False, verbose=getattr(args, "verbose", False))
+        if tools.actions.runtime.start(start_args) == 0:
+            launchNow()
 
 def launch(args):
     def justLaunch():
@@ -115,21 +119,23 @@ def list(args):
     except dbus.DBusException:
         logging.error("WayDroid session is stopped")
 
+def showFullUINow(args):
+    """Ask Android to draw its full UI. Needs a booted session (no waiting, no session start)."""
+    platformService = IPlatform.get_service(args)
+    if platformService:
+        platformService.setprop("waydroid.active_apps", "Waydroid")
+        platformService.settingsPutString(2, "policy_control", "null*")
+        # HACK: Refresh display contents
+        statusBarService = IStatusBarService.get_service(args)
+        if statusBarService:
+            statusBarService.expand()
+            time.sleep(0.5)
+            statusBarService.collapse()
+    else:
+        logging.error("Failed to access IPlatform service")
+
 def showFullUI(args):
-    def justShow():
-        platformService = IPlatform.get_service(args)
-        if platformService:
-            platformService.setprop("waydroid.active_apps", "Waydroid")
-            platformService.settingsPutString(2, "policy_control", "null*")
-            # HACK: Refresh display contents
-            statusBarService = IStatusBarService.get_service(args)
-            if statusBarService:
-                statusBarService.expand()
-                time.sleep(0.5)
-                statusBarService.collapse()
-        else:
-            logging.error("Failed to access IPlatform service")
-    maybeLaunchLater(args, justShow)
+    maybeLaunchLater(args, lambda: showFullUINow(args))
 
 def intent(args):
     def justLaunch():

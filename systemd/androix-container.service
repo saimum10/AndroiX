@@ -1,0 +1,17 @@
+[Unit]
+Description=AndroiX Container
+After=dbus.service
+
+[Service]
+UMask=0022
+BusName=id.waydro.Container
+ExecStart=/usr/bin/androix container start
+# Clean shutdown (Phase 3): systemd sends SIGTERM to the engine only; its handler stops the
+# container, the waydroid0 bridge and the image mounts in order. Whatever is left afterwards
+# (and anything left after a crash) is cleaned by ExecStopPost; a leading "-" ignores its failure.
+KillMode=mixed
+TimeoutStopSec=60
+ExecStopPost=-/usr/bin/androix container stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=AndroiX session with an X11 window (full desktop mode)
+Documentation=file:///usr/share/doc/androix/PHASE4_REPORT.md
+# Use this OR androix-session.service (headless), never both: they share one D-Bus name
+Conflicts=androix-session.service
+Requires=androix-bridge.service
+After=androix-bridge.service dbus.socket
+
+[Service]
+Type=simple
+# The bridge listens on $XDG_RUNTIME_DIR/androix-0; the engine bind-mounts that socket into the container
+Environment=WAYLAND_DISPLAY=androix-0
+Environment=ANDROIX_SHOW_FULL_UI=1
+# Optional per-user settings. `androix start` derives the Android density from the X11 DPI; a unit cannot,
+# so set it here if the default does not suit your screen, e.g. ANDROIX_LCD_DENSITY=240
+EnvironmentFile=-%h/.config/androix/session.conf
+ExecStart=/usr/bin/androix session start $ANDROIX_SESSION_ARGS
+# SIGTERM: the engine stops the container through the root service and exits
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=graphical-session.target

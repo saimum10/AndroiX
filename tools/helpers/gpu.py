@@ -20,6 +20,9 @@ def getCardFromRender(args, dev):
 def getDriNode(args):
     cfg = tools.config.load(args)
     node = cfg["waydroid"].get("drm_device")
+    if node == "none":
+        # AndroiX: `androix display software-render on` -> no GPU node, Android renders in software
+        return "", ""
     if node:
         if not os.path.exists(node):
             raise OSError("The specified drm_device {} does not exist".format(node))

@@ -4,6 +4,7 @@ import logging
 import os
 import threading
 import tools.config
+from tools.helpers import desktop
 from tools.interfaces import INotifications
 from gi.repository import GLib
 import dbus
@@ -11,7 +12,15 @@ import dbus
 stopping = False
 bus_signals = []
 
+def desktop_entry_of(apps_dir, package_name):
+    """AndroiX (Phase 10): group under the app's own icon, or under AndroiX for apps without one."""
+    if desktop.valid_package(package_name) and desktop.entry_path(apps_dir, package_name).is_file():
+        return f"waydroid.{package_name}"
+    return "AndroiX"
+
+
 def start(args, session):
+    apps_dir = os.path.join(session["xdg_data_home"], "applications")
 
     def onListenerDeath(listener):
         listeners.remove(listener)
@@ -28,7 +37,7 @@ def start(args, session):
         app_icon = ""
         actions_flat = [s for action in actions for s in (action.id, action.label)]
         hints = {
-            "desktop-entry": f"waydroid.{package_name}",
+            "desktop-entry": desktop_entry_of(apps_dir, package_name),
             "resident": dbus.types.Boolean(resident),
             "transient": dbus.types.Boolean(transient),
             "urgency": dbus.types.Byte(urgency),

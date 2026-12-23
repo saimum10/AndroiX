@@ -56,6 +56,7 @@ def upgrade(args):
     helpers.lxc.setup_host_perms(args)
     helpers.lxc.set_lxc_config(args)
     helpers.lxc.make_base_props(args)
+    helpers.profiles.refresh_active(args)     # AndroiX Phase 9
     if status != "STOPPED":
         logging.info("Starting container")
         try:

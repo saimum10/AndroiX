@@ -4,7 +4,9 @@
 import logging
 import os
 import glob
+import json
 import signal
+import time
 import tools.config
 from contextlib import suppress
 from shutil import which
@@ -64,6 +66,47 @@ class DbusContainerManager(dbus.service.Object):
             return session
         except AttributeError:
             return {}
+
+    # AndroiX (Phase 8): app management for the session owner. Only the operations in tools.helpers.pm.
+    def _require_owner(self, sender, conn):
+        session = getattr(self.args, "session", None)
+        if not session:
+            raise RuntimeError("No session is running")
+        dbus_info = dbus.Interface(conn.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus/Bus", False), "org.freedesktop.DBus")
+        if str(dbus_info.GetConnectionUnixUser(sender)) not in ["0", session["user_id"]]:
+            raise RuntimeError("Only the user who started the session may manage its apps")
+
+    def _android_reply(self, operation):
+        """Run `operation` with the container awake; the answer is always a JSON string."""
+        try:
+            state = helpers.lxc.status(self.args)
+            if state == "FROZEN":
+                unfreeze(self.args)
+            elif state != "RUNNING":
+                raise helpers.pm.PmError("NOT_RUNNING", "the container is {}".format(state))
+            try:
+                return json.dumps({"ok": True, "data": operation()})
+            finally:
+                if state == "FROZEN":
+                    freeze(self.args)
+        except helpers.pm.PmError as e:
+            return json.dumps({"ok": False, "error": e.code, "message": str(e)})
+
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='ss', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def PackageOp(self, op, arg, sender, conn):
+        self._require_owner(sender, conn)
+        return self._android_reply(lambda: helpers.pm.package_op(self.args, str(op), str(arg)))
+
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='h', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def InstallPackage(self, apk, sender, conn):
+        fd = apk.take()
+        try:
+            self._require_owner(sender, conn)
+            return self._android_reply(lambda: helpers.pm.install_fd(self.args, fd))
+        finally:
+            os.close(fd)
 
 def set_permissions(args, perm_list=None, mode="777"):
     def chmod(path, mode):
@@ -157,6 +200,8 @@ def do_start(args, session):
     if "session" in args:
         raise RuntimeError("Already tracking a session")
 
+    helpers.profiles.before_container_start(args, session)   # AndroiX Phase 9
+
     prepare_drivers_once(args)
 
     logging.info("Starting up container for a new session")
@@ -231,8 +276,13 @@ def stop(args, quit_session=True):
         status = helpers.lxc.status(args)
         if status != "STOPPED":
             helpers.lxc.stop(args)
+            # AndroiX: bounded wait (was an unbounded busy loop)
+            deadline = time.monotonic() + 30
             while helpers.lxc.status(args) != "STOPPED":
-                pass
+                if time.monotonic() > deadline:
+                    logging.error("Container did not reach STOPPED within 30 seconds, continuing teardown")
+                    break
+                time.sleep(0.2)
 
         # Networking
         command = [tools.config.tools_src +
@@ -269,7 +319,7 @@ def stop(args, quit_session=True):
                     os.kill(int(args.session["pid"]), signal.SIGUSR1)
             del args.session
     except Exception as e:
-        logging.debug("Error while stopping container: %s", e)
+        logging.warning("Error while stopping container: %s", e)
 
 def restart(args):
     status = helpers.lxc.status(args)

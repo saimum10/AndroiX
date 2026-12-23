@@ -178,7 +178,7 @@ def foreground_pipe(args, cmd, working_dir=None, output_to_stdout=False,
                 logging.info("Process did not write any output for " +
                              str(args.timeout) + " seconds. Killing it.")
                 logging.info("NOTE: The timeout can be increased with"
-                             " 'waydroid -t'.")
+                             " 'androix -t'.")
                 kill_command(args, process.pid, sudo)
                 continue
 

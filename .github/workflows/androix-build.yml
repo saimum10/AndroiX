@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# AndroiX build on Debian 13 (trixie): X11 display bridge (C), tests (incl. the bridge on a virtual X server),
+# staged `make install`.
+#
+# Manual run (Actions -> "AndroiX build" -> Run workflow): enter `version` (e.g. v0.2.0).
+# It becomes the release tag, the release title and part of the file names, and the build
+# is attached to a DRAFT release (publish it yourself from the Releases page; the tag is
+# created on the commit that was built when you publish).
+# Push / pull_request runs only build + test (artifact "androix-build", no release).
+#
+# Does NOT run Android: Actions runners have no binder/LXC (see ANDROIX.md). The bridge is exercised
+# against Xvfb with a synthetic Wayland client, which proves the display path and nothing about Android.
+name: AndroiX build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag / version for the release (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    env:
+      INPUT_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates make patch gcc meson ninja-build pkg-config \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libxcb-shm0-dev \
+            libxcb-randr0-dev libxcb-keysyms1-dev zlib1g-dev \
+            libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-imdkit-dev x11-xkb-utils xclip \
+            xvfb x11-apps x11-utils xdotool openbox \
+            python3 python3-pil python3-dbus python3-gi dbus systemd
+
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        run: |
+          VERSION="${INPUT_VERSION:-}"
+          if [ -z "$VERSION" ]; then
+            VERSION="dev-$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+          fi
+          case "$VERSION" in
+            ""|-*|*[!A-Za-z0-9._-]*)
+              echo "::error::Invalid version '$VERSION' (use letters, digits, '.', '_', '-'; e.g. v0.2.0)"
+              exit 1 ;;
+          esac
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Using version: $VERSION"
+
+      - name: Build X11 bridge (warnings are errors)
+        run: |
+          make bridge BRIDGE_MESON_ARGS=-Dwerror=true
+          ./build/bridge/androix-bridge --version
+          ./build/bridge/androix-test-client --version
+
+      - name: Tests (Python + bridge on Xvfb)
+        run: make test
+
+      - name: Bridge benchmark (synthetic, software X server; informational)
+        run: |
+          python3 scripts/bench-bridge.py --xvfb --bin-dir build/bridge --seconds 3 --json bench-xvfb.json
+
+      - name: Install into staging dir and collect files
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          make install DESTDIR="$PWD/stage"
+          make install_apparmor DESTDIR="$PWD/stage"
+          mkdir -p dist
+          tar -C stage -czf "dist/androix-${VERSION}-stage.tar.gz" .
+          cp build/bridge/androix-bridge "dist/androix-bridge-${VERSION}-linux"
+          cp build/bridge/androix-test-client "dist/androix-test-client-${VERSION}-linux"
+          cp bench-xvfb.json "dist/bench-xvfb-${VERSION}.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: androix-build
+          path: dist/
+
+  release:
+    # Only for manual runs: creates a draft release for the entered version.
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: androix-build
+          path: dist
+
+      - name: Create draft release
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "::error::A release for tag '$VERSION' already exists. Use another version or delete it first."
+            exit 1
+          fi
+          gh release create "$VERSION" dist/* \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "AndroiX $VERSION" \
+            --notes "AndroiX $VERSION - build of commit $GITHUB_SHA. Contents: staged install tree (androix-$VERSION-stage.tar.gz, includes the X11 bridge), the bridge and test-client binaries, and a synthetic benchmark. Whether Android shows up in the X11 window is verified on real hardware, not by this build (see docs/PHASE4_REPORT.md)."

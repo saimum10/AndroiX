@@ -200,16 +200,22 @@ def generate_session_lxc_config(args, session):
     if not make_entry("tmpfs", tools.config.defaults["container_xdg_runtime_dir"], options="create=dir 0 0"):
         raise OSError("Failed to create XDG_RUNTIME_DIR mount point")
 
-    wayland_host_socket = os.path.realpath(os.path.join(session["xdg_runtime_dir"], session["wayland_display"]))
-    # Container-side path: resolving it on the host gives the wrong one.
-    wayland_container_socket = os.path.join(tools.config.defaults["container_xdg_runtime_dir"], tools.config.defaults["container_wayland_display"])
-    if not make_entry(wayland_host_socket, wayland_container_socket[1:]):
-        raise OSError("Failed to bind Wayland socket")
+    # AndroiX: a headless session has no display; the Wayland socket is not bound and a
+    # missing PulseAudio socket must not stop the container from starting.
+    headless = session.get("headless") == "true"
+
+    if not headless:
+        wayland_host_socket = os.path.realpath(os.path.join(session["xdg_runtime_dir"], session["wayland_display"]))
+        # Container-side path: resolving it on the host gives the wrong one.
+        wayland_container_socket = os.path.join(tools.config.defaults["container_xdg_runtime_dir"], tools.config.defaults["container_wayland_display"])
+        if not make_entry(wayland_host_socket, wayland_container_socket[1:]):
+            raise OSError("Failed to bind Wayland socket")
 
     # Make sure PULSE_RUNTIME_DIR exists
     pulse_host_socket = os.path.join(session["pulse_runtime_path"], "native")
     pulse_container_socket = os.path.join(tools.config.defaults["container_pulse_runtime_path"], "native")
-    make_entry(pulse_host_socket, pulse_container_socket[1:])
+    make_entry(pulse_host_socket, pulse_container_socket[1:],
+               options="rbind,create=file,optional 0 0" if headless else "rbind,create=file 0 0")
 
     if not make_entry(session["waydroid_data"], "data", options="rbind 0 0"):
         raise OSError("Failed to bind userdata")

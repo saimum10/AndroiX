@@ -1,0 +1,2 @@
+option('xim', type : 'feature', value : 'auto',
+  description : 'host input method support (needs xcb-imdkit)')

@@ -3,8 +3,8 @@
 <Menu>
 	<Name>Applications</Name>
 	<Menu>
-		<Name>Waydroid</Name>
-		<Directory>waydroid.directory</Directory>
+		<Name>AndroiX</Name>
+		<Directory>androix.directory</Directory>
 		<Include>
 			<Category>X-WayDroid-App</Category>
 		</Include>

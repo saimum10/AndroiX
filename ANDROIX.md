@@ -1,0 +1,169 @@
+# AndroiX (Waydroid source-এর ওপর patch)
+
+**Debian package:** `scripts/build-deb.sh` — বিস্তারিত `docs/USER_GUIDE.md`।
+
+এই tree = `waydroid-main` (commit `a1a1936a7ed74e1537deeb3420302997869d8a4d`, tools 1.6.3) + `androix.patch`।
+স্ট্যাটাস: **Phase 6** — runtime/session lifecycle (Phase 3), X11 display backend (Phase 4), multi-window (Phase 5) এবং **কিবোর্ড, মাউস, টাচ, pointer capture ও বাংলা/Unicode ইনপুট** (Phase 6)। Bridge build ও test হয়েছে (Ubuntu 24.04, Xvfb); **আসল Android image-এর সঙ্গে চালানো হয়নি**।
+
+## Image profile: Vanilla ও Google Services (Phase 9)
+```bash
+androix profile list                      # কোন প্রোফাইল আছে, কোনটা সক্রিয় (*)
+sudo androix profile add gapps            # ডাউনলোড + checksum যাচাই (vanilla থাকা অবস্থায়)
+androix stop
+sudo androix profile switch gapps         # --backup দিলে আগে বর্তমান প্রোফাইলের ব্যাকআপ
+androix start
+androix profile certify                   # GApps: Google-এ রেজিস্টার করার ID
+sudo androix profile verify [NAME]        # image বদলেছে কিনা
+sudo androix profile backup [NAME]        # ~/AndroiX-backups/
+sudo androix profile restore <ফোল্ডার>    # বর্তমান data মুছে না, *.before-restore-* নামে রাখে
+sudo androix profile remove NAME          # শুধু নিষ্ক্রিয় প্রোফাইল
+```
+বিস্তারিত ও GApps certification: `docs/PHASE9_REPORT.md`।
+
+## Build / test / install
+```bash
+sudo scripts/install-deps-debian13.sh --runtime --build --bridge-dev   # Debian 13 (--dry-run দিয়ে আগে দেখুন)
+make bridge                                                 # build/bridge/androix-bridge + androix-test-client (meson+ninja)
+make test                                                   # 328 test; bridge test-এর জন্য Xvfb x11-apps (xwd) (+ openbox xdotool) লাগে, না থাকলে skip
+sudo make install && sudo make install_apparmor             # bridge build করা থাকলে সেটাও /usr/lib/androix/bin-এ যায
+```
+
+## ব্যবহার (Phase 4: window-সহ)
+```bash
+androix doctor                 # "X11 display backend" লাইনটা দেখুন (bridge আছে কিনা, DISPLAY, MIT-SHM)
+androix display test           # Android ছাড়াই: ৫ সেকেন্ডের synthetic window; FPS ও bridge CPU ছাপে (bridge ঠিক আছে কিনা বোঝার জন্য)
+androix start                  # bridge চালু → X11 window → session + container → Android boot → পুরো UI চাওয়া
+androix start --size 1600x900 --fullscreen      # window মাপ / fullscreen (F11 দিয়ে toggle)
+androix start --dpi 144        # X11 DPI override; Android density = DPI×160/96 (144→240); সরাসরি: --density 240
+androix show                   # window বন্ধ করলে (শুধু window লুকায়, Android চলতে থাকে) ফেরত আনে
+androix display status [--json]   # window, FPS (presented/committed), dropped, bridge CPU, Android কোন Wayland global bind করেছে, GPU/acceleration অবস্থা
+androix display probe          # X display কী দেয়: DPI, MIT-SHM, refresh rate
+sudo androix display software-render on     # GPU node বাদ, Android software render (wl_shm পথ); আবার: off
+androix stop                   # session + container + X11 window সব বন্ধ
+```
+- Window-এর `X` চাপলে window লুকায় (Android চলতে থাকে); `androix show` বা desktop entry-র "Show AndroiX window" ফেরত আনে।
+- Log: `~/.local/state/androix/bridge.log`; পরিসংখ্যান JSON: `$XDG_RUNTIME_DIR/androix-bridge.stats.json`।
+- `--present put-image` (ধীর, যেকোনো X সার্ভারে চলে) / `shm-fd` (zero-copy MIT-SHM, ডিফল্ট `auto`)।
+- systemd: `androix-desktop.service` (+ `androix-bridge.service`) = window-সহ autostart; `androix-session.service` = headless। দুটো একসাথে চলে না (`Conflicts=`)। unit-এ `DISPLAY`/`XAUTHORITY` user manager-এ থাকা চাই: `systemctl --user import-environment DISPLAY XAUTHORITY`।
+- G1-র জন্য (Android কোন protocol চায়): `androix-bridge --wire-log -v 2> ~/wire.log &` তারপর `WAYLAND_DISPLAY=androix-0 androix start --no-bridge`।
+
+## ব্যবহার (Phase 5: multi-window)
+```bash
+androix mode                   # এখন কোন মোড (সংরক্ষিত ও চলমান)
+androix mode multi             # প্রতিটি Android অ্যাপ আলাদা X11 window; চলমান session থাকলে restart হয় (--no-restart: শুধু সেট)
+androix mode desktop           # আগের মতো: Android-এর পুরো ডেস্কটপ একটি window-এ
+androix start --mode multi     # একবারে শুরু করা (এটাই আপনার নতুন সংরক্ষিত পছন্দ হয়)
+androix app launch com.android.settings   # multi মোডে অ্যাপ খুলুন: নিজের window, title, আইকন ও WM_CLASS সহ
+androix windows [--json]       # bridge এখন কোন কোন window দেখাচ্ছে (id, title, package, মাপ, অবস্থা, z-order)
+androix display status         # multi মোডে window-এর তালিকাও দেখায়
+```
+- মোড `~/.config/androix/display.json`-এ থাকে; এক রানের জন্য `ANDROIX_MODE=multi androix start`। Android-কে মোড জানায় `persist.waydroid.multi_windows` (true/false)।
+- multi মোডে `androix start` Android-এর পুরো UI চায় না (`showFullUI` বাদ) — অ্যাপ নিজে খুলতে হয় (Launcher: Phase 8)।
+- Window বন্ধ (`X`/Alt+F4) = Android-কে সেই task বন্ধ করতে বলা; Android বন্ধ না করলে window থাকে। (desktop মোডে আগের মতো শুধু লুকায়।)
+- Minimize করা window-এ bridge frame callback দেয় না → Android সেই window-এর জন্য আঁকা থামায়।
+- `WM_CLASS` = `waydroid.<package>` (যেমন `waydroid.com.android.settings`) — user_manager-এর `.desktop`-এর নামের সঙ্গে মেলে (GNOME গ্রুপিং; পুরো কাজ Phase 10)। আইকন `~/.local/share/waydroid/data/icons/<package>.png` থেকে।
+
+## ব্যবহার (Phase 6: ইনপুট)
+```bash
+androix input                        # সেটিং ও hotkey
+androix input set pointer touch      # mouse | touch
+androix input set right-click back   # secondary | back
+androix input set keyboard raw       # Android-এর নিজের IME; auto = host IME (বাংলা)
+androix input hotkey back ctrl+b     # back home recents menu fullscreen release-pointer; none = বন্ধ
+androix input type "বাংলা লেখা"
+```
+ডিফল্ট hotkey: Back `Alt+Left`, Home `Alt+Home`, Recents `Alt+Up`, Menu `Alt+Down`, Fullscreen `F11`, pointer ছাড়া `Ctrl+Alt+P`। বিস্তারিত ও সীমা: `docs/PHASE6_REPORT.md`।
+
+## ব্যবহার (Phase 8: অ্যাপ, Settings, Launcher)
+```bash
+androix app install file.apk        # ইনস্টল / একই key হলে ডেটা রেখে আপডেট (AndroiX বন্ধ থাকলে চালু করে)
+androix app update file.apk         # শুধু আগে থেকে ইনস্টল থাকলে
+androix app remove <package>        # আনইনস্টল
+androix app clear <package>         # সব ডেটা মোছা (আগে জিজ্ঞেস করে; -y দিলে করে না)
+androix app list [--user] [--json]  # --user: নিজে ইনস্টল করা সব অ্যাপ
+androix app info <package|file.apk>
+androix app set-default-handler     # .apk ডাবল-ক্লিকে AndroiX
+androix settings [PAGE]             # main, wifi, display, apps, language, about ... (-h দেখুন)
+androix settings --package <pkg>    # একটি অ্যাপের App info
+androix launcher                    # Android home
+androix launcher list               # ইনস্টল করা launcher
+androix launcher set-default <package/activity>
+```
+ডাবল-ক্লিকে ফল desktop notification-এ আসে। Split APK (`.apks/.xapk/.apkm`) সমর্থিত নয়।
+
+## ব্যবহার (Phase 7: অডিও ও clipboard)
+```bash
+androix clipboard                     # বর্তমান setting
+androix clipboard both|to-android|to-host|off   # সাথে সাথে কার্যকর; শুধু text, সর্বোচ্চ 1 MiB
+androix audio                         # sound server, Android-এর playback/record stream
+androix audio latency --seconds 20    # Android-এ sound চালু রেখে (server যা জানায়)
+androix audio test [--mic]            # Android যে socket পায় সেটাতেই tone / mic পরীক্ষা
+```
+`both` / `to-android` অবস্থায় Android window focus পেলেই PC-র clipboard (password থাকলে সেটাও) Android-এ যায়।
+
+## ব্যবহার (Phase 3: headless)
+```bash
+androix doctor                 # kernel(binder)/dependency/service/permission যাচাই; কিছু ফেল করলে exit code 1
+sudo androix init              # image নামানো ও config (engine-এর init, অপরিবর্তিত)
+androix start --headless       # session + container চালু, Android boot না হওয়া পর্যন্ত অপেক্ষা (ডিফল্ট 300s)
+androix status [--json]        # exit 0 = session চলছে, 3 = চলছে না
+androix log [--session] [-n N] [--no-follow]
+sudo androix shell             # Android-এর ভেতরে shell (lxc-attach; root লাগে)
+androix restart                # stop + start, আগের mode (headless) মনে রাখে
+androix stop
+```
+- `--headless` ছাড়া `androix start` এখন X11 bridge চালায় (উপরে)। bridge না থাকলে/`DISPLAY` না থাকলে কারণ বলে থামে, চুপচাপ headless-এ নামে না।
+- Session log: `~/.local/state/androix/session.log` (`androix log --session`); engine/container log: `androix log`।
+- Autostart (ঐচ্ছিক): `mkdir -p ~/.config/androix && echo 'ANDROIX_SESSION_ARGS=--headless' > ~/.config/androix/session.conf && systemctl --user enable --now androix-session.service`
+- Root service: `androix-container.service` (D-Bus activation-এ নিজে চালু হয়)।
+
+## অ্যাপ আইকন
+Repo-র **রুটে** (`Makefile`-এর পাশে) `icon.png` নামে যে PNG রাখবেন, সেটাই AndroiX-এর অ্যাপ আইকন (আইকন-থিম নাম `androix`)।
+- `make install` (বা শুধু `sudo make install_icons`) ছবিটাকে বর্গাকার করে (স্বচ্ছ ফাঁকা অংশ ছেঁটে, মাঝখানে বসিয়ে, ৪% মার্জিন) `/usr/share/icons/hicolor/<N>x<N>/apps/androix.png`-এ বসায়: 16, 22, 24, 32, 48, 64, 96, 128, 192, 256, 512 (ছবির চেয়ে বড় মাপ বাদ — upscale হয় না)।
+- ছবি বর্গাকার হওয়া জরুরি নয়; স্বচ্ছ (transparent) ব্যাকগ্রাউন্ড হলে সবচেয়ে ভালো। PNG ছাড়া অন্য ফাইল দিলে `make install` ত্রুটি দিয়ে থামে।
+- সব `.desktop`/menu/directory ফাইল ও init উইন্ডো `Icon=androix` ব্যবহার করে — তাই আইকন বদলাতে শুধু `icon.png` বদলে আবার `sudo make install_icons` চালান।
+- Pillow (`python3-pil`, `install-deps-debian13.sh --build`-এ আছে) লাগে; না থাকলে ImageMagick (`convert`) fallback।
+- অন্য ফাইল দিতে: `sudo make install_icons ICON_SRC=/path/to/other.png`।
+- `icon.png` না থাকলে বান্ডেল করা `data/androix.svg` ইনস্টল হয় (এবং কারণ জানিয়ে একটি `note:` ছাপে)।
+
+## patch যা বদলায়
+- কমান্ড `waydroid` → `androix`; engine `/usr/lib/androix`; unit `androix-container.service` (D-Bus নাম `id.waydro.Container`, `/var/lib/waydroid`, LXC নাম `waydroid` অপরিবর্তিত → আসল `waydroid` প্যাকেজের সঙ্গে একসাথে চলে না)
+- desktop entry/menu/directory/polkit লেখা AndroiX branding; অ্যাপ আইকন = repo রুটের `icon.png` (নিচে দেখুন); `icon.png` না থাকলে `data/androix.svg` fallback
+- `user_manager.py`: অ্যাপের `.desktop`-এ `Exec=androix app launch …`
+- CLI help/hint-এ `androix`; AppStream metainfo আপাতত ইনস্টল হয় না (Phase 11)
+- নতুন: `bridge/` (C: `androix-bridge`, `androix-test-client`), `scripts/install-deps-debian13.sh`, `scripts/bench-bridge.py`, `tests/`, `Makefile`-এ `bridge`/`install_bridge`/`test` target
+
+## Phase 3-এ engine-এর ভেতরে যা বদলেছে (সব ছোট)
+- `session_manager.py`: `session start --headless` / `ANDROIX_HEADLESS=1` (Wayland socket check বাদ); নতুন D-Bus method `SessionManager.GetState()`; container-এ পৌঁছাতে না পারলে exit code 1 (আগে 0)
+- `helpers/lxc.py`: headless session-এ Wayland socket bind নেই, Pulse socket `optional`
+- `services/user_manager.py`: Android user unlock হলে `args.android_ready = True`
+- `container_manager.py`: `stop()`-এর অসীম busy-loop → ৩০ সেকেন্ডের সীমা; teardown error এখন warning
+- নতুন: `tools/actions/runtime.py`, `tools/doctor.py`, `systemd/androix-session.service` (user unit); `androix-container.service`-এ `KillMode=mixed`, `TimeoutStopSec=60`, `ExecStopPost`
+- `tools/__init__.py`: engine import ব্যর্থ হলেও `androix doctor` চলে
+
+## Phase 4-এ engine-এর ভেতরে যা বদলেছে (সব ছোট)
+- `session_manager.py`: `ANDROIX_LCD_DENSITY` (72..1000) → Android lcd density (`androix start` X11 DPI থেকে হিসাব করে দেয়); Wayland socket না পেলে ত্রুটি-বার্তা এখন `androix start` দেখায়
+- `helpers/gpu.py`: `drm_device = none` (waydroid.cfg) → GPU node নেই, software render; `androix display software-render on|off` এটা লেখে
+- `actions/app_manager.py`: `showFullUI`-এর "এখনই দেখাও" অংশ আলাদা (`showFullUINow`); `tools/__init__.py`: `session start`-এ `ANDROIX_SHOW_FULL_UI=1` থাকলে boot শেষে সেটা চলে
+- নতুন: `tools/actions/display.py`, `tools/doctor.py`-এ `x11-bridge` check, `systemd/androix-bridge.service` + `androix-desktop.service`, `AndroiX.desktop`: `Exec=androix start`, "Show" action
+
+## Phase 5-এ engine-এর ভেতরে যা বদলেছে (সব ছোট)
+- `session_manager.py`: `ANDROIX_MODE=desktop|multi` → session-এর `multi_windows`; `config`-এ নতুন key `multi_windows` (ডিফল্ট `None` = কিছু বদলাই না); `helpers/images.py` `make_prop`: `persist.waydroid.multi_windows` লেখে (key থাকলে ও `None` না হলে)
+- নতুন: `tools/helpers/uimode.py` (মোডের সংরক্ষণ/বাছাই), `tools/actions/windows.py` (`androix mode`, `androix windows`); `display.py`/`runtime.py`/`arguments.py`: `--mode`, multi মোডে `showFullUI` বাদ
+- bridge: `winmap.c`/`png.c` (Wayland/X11-মুক্ত অংশ; zlib লাগে → `zlib1g-dev`), `x11.c`/`wl.c` এখন window-প্রতি অবস্থা রাখে
+
+## জানা সীমা
+- Phase 7: clipboard শুধু text; অডিও ও clipboard আসল Android image-এ যাচাই বাকি (`docs/PHASE7_REPORT.md`)।
+- Phase 6: ইনপুট আসল Android-এ যাচাই বাকি; Unicode লেখা clipboard+Ctrl+V দিয়ে যায়; host IME চালু থাকলে `libxcb-imdkit`-এর ছোট memory leak আছে।
+- Phase 5 (multi-window): Android image আসলে `persist.waydroid.multi_windows=true`-তে task-প্রতি একটি `xdg_toplevel` পাঠায় কিনা, কী `app_id`/title দেয় — **যাচাই বাকি**। Android নিজে window সামনে আনতে পারে না (`xdg_activation` নেই)। `xdg_toplevel.move/resize` উপেক্ষিত (hwcomposer পাঠায় না)।
+- Phase 4 bridge শুধু `wl_shm` (ARGB8888/XRGB8888) বোঝে — `linux-dmabuf`/`wl_drm`, `wl_subcompositor`, xdg popup নেই। Android সেগুলো চাইলে কী হবে আসল image-এ যাচাই বাকি।
+- `debian/` বদলানো হয়নি (Phase 11) — এখনকার `.deb` AndroiX নামে ঠিকমতো হবে না।
+- Engine আসলে চালানো (binder/LXC/Android boot), `make bridge` (meson), আসল `apt-get`, systemd-এ unit চালানো — Untested (দেখুন `docs/PHASE3_REPORT.md`)।
+- `androix stop` = engine-এর `lxc-stop -k` (Android-কে kill করা হয়, নিজের shutdown sequence চালানো হয় না)।
+
+## GNOME integration and the Manager (Phase 10)
+- Every launchable Android app gets an icon in GNOME (`waydroid.<package>.desktop`), updated on install and
+  uninstall while AndroiX runs. `androix desktop sync|list` refreshes or lists them.
+- `androix manager` (or "AndroiX Manager" in the app grid): start/stop/restart, apps, profiles, logs, autostart.
+  Needs GTK4 and libadwaita >= 1.5: `sudo scripts/install-deps-debian13.sh --gui`.
+- `androix desktop autostart on|off|status`: run `androix start` when you log in.
