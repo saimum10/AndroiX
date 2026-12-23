@@ -1,4 +1,4 @@
-<img align="left" src="data/AppIcon.png" width="64">
+<img align="left" src="icon.png" width="64">
 
 # Androix based on waydroid
 
