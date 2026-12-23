@@ -5,12 +5,12 @@ Priority: optional
 Build-Depends: debhelper-compat (= 13), dh-python, dh-apparmor, python3, python3-pil, meson, ninja-build,
  pkg-config, libwayland-dev, libwayland-bin, wayland-protocols, libxcb1-dev, libxcb-shm0-dev,
  libxcb-randr0-dev, libxcb-keysyms1-dev, zlib1g-dev, libxcb-xkb-dev, libxkbcommon-dev,
- libxkbcommon-x11-dev, libxcb-imdkit-dev
+ libxkbcommon-x11-dev, libxcb-imdkit-dev, python3-gbinder, libgbinder1, patchelf
 Standards-Version: 4.7.0
 
 Package: androix
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, ${python3:Depends}, lxc, python3-gbinder, python3-gi,
+Depends: ${shlibs:Depends}, ${misc:Depends}, ${python3:Depends}, lxc, python3-gi,
  gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, python3-dbus, dbus, polkitd, iptables, dnsmasq-base,
  kmod, iproute2, xdg-utils, pulseaudio-utils, ca-certificates, pipewire-pulse | pulseaudio
 Conflicts: waydroid

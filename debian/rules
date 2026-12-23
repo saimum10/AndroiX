@@ -1,4 +1,6 @@
 #!/usr/bin/make -f
+include /usr/share/dpkg/architecture.mk
+PRIVATE := debian/androix/usr/lib/androix
 %:
 	dh $@ --with=python3
 
@@ -10,8 +12,25 @@ override_dh_auto_build:
 
 override_dh_auto_test:
 
+# python3-gbinder is only in trixie-backports, so it is bundled here (the build machine needs
+# backports; the machine that installs the .deb does not).
+define bundle_gbinder
+	install -d $(PRIVATE)/pylibs $(PRIVATE)/lib debian/androix/usr/share/doc/androix
+	cp "$$(python3 -c 'import gbinder; print(gbinder.__file__)')" $(PRIVATE)/pylibs/
+	cp -a /usr/lib/$(DEB_HOST_MULTIARCH)/libgbinder.so.1* /usr/lib/$(DEB_HOST_MULTIARCH)/libglibutil.so.1* $(PRIVATE)/lib/
+	patchelf --set-rpath '$$ORIGIN/../lib' $(PRIVATE)/pylibs/gbinder*.so
+	find $(PRIVATE)/lib -type f -exec patchelf --set-rpath '$$ORIGIN' {} \;
+	for p in python3-gbinder libgbinder1 libglibutil1; do \
+		cp /usr/share/doc/$$p/copyright debian/androix/usr/share/doc/androix/copyright.$$p; \
+	done
+endef
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l/usr/lib/androix/lib -- --ignore-missing-info
+
 override_dh_auto_install:
 	$(MAKE) install DESTDIR=$(CURDIR)/debian/androix PREFIX=/usr
+	$(bundle_gbinder)
 	$(MAKE) install_apparmor DESTDIR=$(CURDIR)/debian/androix
 	dh_apparmor -pandroix --profile-name=adbd
 	dh_apparmor -pandroix --profile-name=android_app

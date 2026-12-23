@@ -93,6 +93,9 @@ jobs:
           if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
             sed -i "1s/([^)]*)/(${VERSION#v})/" debian/changelog
           fi
+          echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/trixie-backports.list
+          apt-get update
+          apt-get install -y --no-install-recommends -t trixie-backports python3-gbinder libgbinder1
           apt-get build-dep -y ./
           chmod +x debian/rules scripts/build-deb.sh
           rm -rf stage
@@ -105,10 +108,26 @@ jobs:
           name: androix-build
           path: dist/
 
+  install-test:
+    # Installs the .deb on a clean Debian 13 WITHOUT backports.
+    needs: build
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: androix-build
+          path: dist
+      - name: Install the .deb and import the bundled gbinder
+        run: |
+          apt-get update
+          apt-get install -y ./dist/androix_*.deb
+          PYTHONPATH=/usr/lib/androix/pylibs python3 -c 'import gbinder; print(gbinder.__file__)'
+
   release:
     # Only for manual runs: creates a draft release for the entered version.
     if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [build, install-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -4,6 +4,12 @@
 # PYTHON_ARGCOMPLETE_OK
 import os
 import sys
+
+# AndroiX: the .deb bundles gbinder here; a system python3-gbinder, if present, is used first.
+_pylibs = os.path.join(os.path.dirname(os.path.realpath(__file__)), "pylibs")
+if os.path.isdir(_pylibs):
+    sys.path.append(_pylibs)
+
 import tools
 
 if __name__ == "__main__":

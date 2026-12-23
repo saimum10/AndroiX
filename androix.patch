@@ -1,9 +1,9 @@
 diff --git a/.github/workflows/androix-build.yml b/.github/workflows/androix-build.yml
 new file mode 100644
-index 0000000..f306d9f
+index 0000000..3a990f5
 --- /dev/null
 +++ b/.github/workflows/androix-build.yml
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,154 @@
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +# AndroiX build on Debian 13 (trixie): X11 display bridge (C), tests (incl. the bridge on a virtual X server),
 +# staged `make install`, .deb package.
@@ -99,6 +99,9 @@ index 0000000..f306d9f
 +          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
 +            sed -i "1s/([^)]*)/(${VERSION#v})/" debian/changelog
 +          fi
++          echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/trixie-backports.list
++          apt-get update
++          apt-get install -y --no-install-recommends -t trixie-backports python3-gbinder libgbinder1
 +          apt-get build-dep -y ./
 +          chmod +x debian/rules scripts/build-deb.sh
 +          rm -rf stage
@@ -111,10 +114,26 @@ index 0000000..f306d9f
 +          name: androix-build
 +          path: dist/
 +
++  install-test:
++    # Installs the .deb on a clean Debian 13 WITHOUT backports.
++    needs: build
++    runs-on: ubuntu-latest
++    container: debian:trixie
++    steps:
++      - uses: actions/download-artifact@v4
++        with:
++          name: androix-build
++          path: dist
++      - name: Install the .deb and import the bundled gbinder
++        run: |
++          apt-get update
++          apt-get install -y ./dist/androix_*.deb
++          PYTHONPATH=/usr/lib/androix/pylibs python3 -c 'import gbinder; print(gbinder.__file__)'
++
 +  release:
 +    # Only for manual runs: creates a draft release for the entered version.
 +    if: github.event_name == 'workflow_dispatch'
-+    needs: build
++    needs: [build, install-test]
 +    runs-on: ubuntu-latest
 +    permissions:
 +      contents: write
@@ -10688,7 +10707,7 @@ index b1bd38b..0000000
 @@ -1 +0,0 @@
 -13
 diff --git a/debian/control b/debian/control
-index fb62502..b965347 100644
+index fb62502..62b90f5 100644
 --- a/debian/control
 +++ b/debian/control
 @@ -1,29 +1,19 @@
@@ -10708,7 +10727,7 @@ index fb62502..b965347 100644
 +Build-Depends: debhelper-compat (= 13), dh-python, dh-apparmor, python3, python3-pil, meson, ninja-build,
 + pkg-config, libwayland-dev, libwayland-bin, wayland-protocols, libxcb1-dev, libxcb-shm0-dev,
 + libxcb-randr0-dev, libxcb-keysyms1-dev, zlib1g-dev, libxcb-xkb-dev, libxkbcommon-dev,
-+ libxkbcommon-x11-dev, libxcb-imdkit-dev
++ libxkbcommon-x11-dev, libxcb-imdkit-dev, python3-gbinder, libgbinder1, patchelf
 +Standards-Version: 4.7.0
  
 -Package: waydroid
@@ -10730,7 +10749,7 @@ index fb62502..b965347 100644
 - confined to a LXC container.
 +Package: androix
 +Architecture: any
-+Depends: ${shlibs:Depends}, ${misc:Depends}, ${python3:Depends}, lxc, python3-gbinder, python3-gi,
++Depends: ${shlibs:Depends}, ${misc:Depends}, ${python3:Depends}, lxc, python3-gi,
 + gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, python3-dbus, dbus, polkitd, iptables, dnsmasq-base,
 + kmod, iproute2, xdg-utils, pulseaudio-utils, ca-certificates, pipewire-pulse | pulseaudio
 +Conflicts: waydroid
@@ -10738,12 +10757,14 @@ index fb62502..b965347 100644
 + AndroiX runs Android in an LXC container using the Waydroid engine and shows
 + it in native X11 windows.
 diff --git a/debian/rules b/debian/rules
-index 38ff86b..5dcc42f 100755
+index 38ff86b..a1280fb 100755
 --- a/debian/rules
 +++ b/debian/rules
-@@ -1,11 +1,21 @@
+@@ -1,11 +1,40 @@
  #!/usr/bin/make -f
 -
++include /usr/share/dpkg/architecture.mk
++PRIVATE := debian/androix/usr/lib/androix
  %:
  	dh $@ --with=python3
  
@@ -10755,6 +10776,22 @@ index 38ff86b..5dcc42f 100755
 +
 +override_dh_auto_test:
 +
++# python3-gbinder is only in trixie-backports, so it is bundled here (the build machine needs
++# backports; the machine that installs the .deb does not).
++define bundle_gbinder
++	install -d $(PRIVATE)/pylibs $(PRIVATE)/lib debian/androix/usr/share/doc/androix
++	cp "$$(python3 -c 'import gbinder; print(gbinder.__file__)')" $(PRIVATE)/pylibs/
++	cp -a /usr/lib/$(DEB_HOST_MULTIARCH)/libgbinder.so.1* /usr/lib/$(DEB_HOST_MULTIARCH)/libglibutil.so.1* $(PRIVATE)/lib/
++	patchelf --set-rpath '$$ORIGIN/../lib' $(PRIVATE)/pylibs/gbinder*.so
++	find $(PRIVATE)/lib -type f -exec patchelf --set-rpath '$$ORIGIN' {} \;
++	for p in python3-gbinder libgbinder1 libglibutil1; do \
++		cp /usr/share/doc/$$p/copyright debian/androix/usr/share/doc/androix/copyright.$$p; \
++	done
++endef
++
++override_dh_shlibdeps:
++	dh_shlibdeps -l/usr/lib/androix/lib -- --ignore-missing-info
++
  override_dh_auto_install:
 -	dh_auto_install -- SYSD_DIR=/lib/systemd/system
 -	$(MAKE) install_apparmor DESTDIR=$(CURDIR)/debian/waydroid
@@ -10762,6 +10799,7 @@ index 38ff86b..5dcc42f 100755
 -	dh_apparmor --profile-name=android_app
 -	dh_apparmor --profile-name=lxc\\/lxc-waydroid
 +	$(MAKE) install DESTDIR=$(CURDIR)/debian/androix PREFIX=/usr
++	$(bundle_gbinder)
 +	$(MAKE) install_apparmor DESTDIR=$(CURDIR)/debian/androix
 +	dh_apparmor -pandroix --profile-name=adbd
 +	dh_apparmor -pandroix --profile-name=android_app
@@ -25341,3 +25379,20 @@ index 517812f..83ee1ff 100644
  
      def service_thread():
          while not stopping:
+diff --git a/waydroid.py b/waydroid.py
+index c9e50b3..c0dad1b 100755
+--- a/waydroid.py
++++ b/waydroid.py
+@@ -4,6 +4,12 @@
+ # PYTHON_ARGCOMPLETE_OK
+ import os
+ import sys
++
++# AndroiX: the .deb bundles gbinder here; a system python3-gbinder, if present, is used first.
++_pylibs = os.path.join(os.path.dirname(os.path.realpath(__file__)), "pylibs")
++if os.path.isdir(_pylibs):
++    sys.path.append(_pylibs)
++
+ import tools
+ 
+ if __name__ == "__main__":
