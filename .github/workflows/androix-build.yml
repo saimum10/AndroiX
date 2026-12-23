@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # AndroiX build on Debian 13 (trixie): X11 display bridge (C), tests (incl. the bridge on a virtual X server),
-# staged `make install`.
+# staged `make install`, .deb package.
 #
 # Manual run (Actions -> "AndroiX build" -> Run workflow): enter `version` (e.g. v0.2.0).
 # It becomes the release tag, the release title and part of the file names, and the build
@@ -38,7 +38,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            git ca-certificates make patch gcc meson ninja-build pkg-config \
+            git ca-certificates make patch gcc build-essential dpkg-dev meson ninja-build pkg-config \
             libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libxcb-shm0-dev \
             libxcb-randr0-dev libxcb-keysyms1-dev zlib1g-dev \
             libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-imdkit-dev x11-xkb-utils xclip \
@@ -87,6 +87,21 @@ jobs:
           cp build/bridge/androix-test-client "dist/androix-test-client-${VERSION}-linux"
           cp bench-xvfb.json "dist/bench-xvfb-${VERSION}.json"
 
+      - name: Build .deb
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          # a release version such as v0.12.0 also becomes the package version
+          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            sed -i "1s/([^)]*)/(${VERSION#v})/" debian/changelog
+          fi
+          apt-get build-dep -y ./
+          chmod +x debian/rules scripts/build-deb.sh
+          rm -rf stage
+          find . -name __pycache__ -prune -exec rm -rf {} +
+          scripts/build-deb.sh
+          cp ../androix_*.deb dist/
+
       - uses: actions/upload-artifact@v4
         with:
           name: androix-build
@@ -119,4 +134,4 @@ jobs:
             --draft \
             --target "$GITHUB_SHA" \
             --title "AndroiX $VERSION" \
-            --notes "AndroiX $VERSION - build of commit $GITHUB_SHA. Contents: staged install tree (androix-$VERSION-stage.tar.gz, includes the X11 bridge), the bridge and test-client binaries, and a synthetic benchmark. Whether Android shows up in the X11 window is verified on real hardware, not by this build (see docs/PHASE4_REPORT.md)."
+            --notes "AndroiX $VERSION - build of commit $GITHUB_SHA. Contents: the Debian 13 package (.deb), staged install tree (androix-$VERSION-stage.tar.gz, includes the X11 bridge), the bridge and test-client binaries, and a synthetic benchmark. Whether Android shows up in the X11 window is verified on real hardware, not by this build (see docs/PHASE4_REPORT.md)."
