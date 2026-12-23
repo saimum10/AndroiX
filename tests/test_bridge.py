@@ -191,6 +191,9 @@ class OnXvfb(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
             p.wait()
+            for pipe in (p.stdin, p.stdout, p.stderr):
+                if pipe:
+                    pipe.close()
 
     # -- helpers
     def start_bridge(self, *args, env=None, wait_socket=True):

@@ -469,6 +469,8 @@ def run_test(args, out=print, popen=subprocess.Popen):
             bridge_proc.terminate()
         with suppress(Exception):
             bridge_proc.wait(timeout=5)
+        with suppress(Exception):
+            bridge_proc.stderr.close()
         with suppress(OSError):
             os.unlink(stats)
     out("Client:\t\t{} frames in {:.1f} s = {:.1f} fps".format(res["frames"], res["seconds"], res["fps"]))

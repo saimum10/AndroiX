@@ -1031,6 +1031,27 @@ int x11_present_shm(struct xwin *w, xcb_shm_seg_t seg, uint32_t offset, int stri
 	return dw * dh * 4;
 }
 
+/* Kept out of line so that no local of the caller lives across sigsetjmp() (-Wclobbered). */
+static __attribute__((noinline)) int copy_rows_guarded(uint8_t *stage, const uint8_t *base, int stride,
+                                                       bool contiguous, int dx, int sy, int dw, int n,
+                                                       size_t len)
+{
+	if (sigsetjmp(bus_jmp, 1) != 0) {
+		bus_guard = 0;
+		return -1;
+	}
+	bus_guard = 1;
+	if (contiguous) {
+		memcpy(stage, base + (size_t)sy * (size_t)stride, len);
+	} else {
+		for (int r = 0; r < n; r++)
+			memcpy(stage + (size_t)r * (size_t)dw * 4,
+			       base + (size_t)(sy + r) * (size_t)stride + (size_t)dx * 4, (size_t)dw * 4);
+	}
+	bus_guard = 0;
+	return 0;
+}
+
 int x11_present_put(struct xwin *w, const uint8_t *base, int stride, int buf_w, int buf_h,
                     int dx, int dy, int dw, int dh)
 {
@@ -1065,22 +1086,8 @@ int x11_present_put(struct xwin *w, const uint8_t *base, int stride, int buf_w, 
 		int n = dh - y < rows ? dh - y : rows;
 		size_t len = (size_t)dw * 4 * (size_t)n;
 
-		if (sigsetjmp(bus_jmp, 1) == 0) {
-			int r;
-
-			bus_guard = 1;
-			if (contiguous) {
-				memcpy(stage, base + (size_t)(dy + y) * (size_t)stride, len);
-			} else {
-				for (r = 0; r < n; r++)
-					memcpy(stage + (size_t)r * (size_t)dw * 4,
-					       base + (size_t)(dy + y + r) * (size_t)stride + (size_t)dx * 4, (size_t)dw * 4);
-			}
-			bus_guard = 0;
-		} else {
-			bus_guard = 0;
+		if (copy_rows_guarded(stage, base, stride, contiguous, dx, dy + y, dw, n, len) < 0)
 			return -1;   /* client truncated its pool */
-		}
 		xcb_put_image(x->conn, XCB_IMAGE_FORMAT_Z_PIXMAP, w->back, x->gc, (uint16_t)dw, (uint16_t)n,
 		              (int16_t)dx, (int16_t)(dy + y), 0, x->depth, (uint32_t)len, stage);
 		total += (int)len;

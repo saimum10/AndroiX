@@ -400,7 +400,11 @@ class BackupRestoreRemove(Sandbox):
         os.chmod(self.data + "/app/com.example/secret", 0o600)
         self.upper = self.work + "/overlay_rw/system"
         self.write(self.upper + "/changed", "system v1")
-        os.mknod(self.upper + "/deleted", 0o600 | 0o020000, os.makedev(0, 0))     # overlayfs whiteout
+        self.whiteout = True
+        try:
+            os.mknod(self.upper + "/deleted", 0o600 | 0o020000, os.makedev(0, 0))     # overlayfs whiteout
+        except PermissionError:     # some CI containers forbid device nodes, even as root
+            self.whiteout = False
         self.xattr = True
         try:
             os.setxattr(self.data + "/app", "user.inode_cache", b"abc")
@@ -426,10 +430,11 @@ class BackupRestoreRemove(Sandbox):
                                                     os.path.join(saved, item)]).decode()
         self.assertRegex(listing, r"-rw------- 10123/10123 .*\./app/com\.example/secret")
         self.assertRegex(listing, r"drwx\S+ 1000/1000 .* \./\n")
-        self.assertRegex(listing, r"crw------- 0/0 +0, *0 .*\./system/deleted")
+        if self.whiteout:
+            self.assertRegex(listing, r"crw------- 0/0 +0, *0 .*\./system/deleted")
 
     def test_restore_brings_content_back_and_keeps_the_replaced_data(self):
-        if not FULL_TAR:
+        if not FULL_TAR and self.whiteout:
             os.remove(self.upper + "/deleted")      # the confined tar may not create device nodes
         saved = self.backup()
         self.write(self.data + "/app/com.example/secret", "v2")
@@ -449,7 +454,8 @@ class BackupRestoreRemove(Sandbox):
         st = os.stat(self.data + "/app/com.example/secret")
         self.assertEqual((st.st_uid, st.st_mode & 0o777), (10123, 0o600))
         self.assertEqual(os.stat(self.data).st_uid, 1000)
-        self.assertEqual(os.stat(self.upper + "/deleted").st_rdev, 0)
+        if self.whiteout:
+            self.assertEqual(os.stat(self.upper + "/deleted").st_rdev, 0)
         if self.xattr:
             self.assertEqual(os.getxattr(self.data + "/app", "user.inode_cache"), b"abc")
 

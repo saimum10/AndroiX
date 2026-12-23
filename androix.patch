@@ -7396,10 +7396,10 @@ index 0000000..84d534a
 +}
 diff --git a/bridge/src/x11.c b/bridge/src/x11.c
 new file mode 100644
-index 0000000..d7e9a3f
+index 0000000..d8568bf
 --- /dev/null
 +++ b/bridge/src/x11.c
-@@ -0,0 +1,1131 @@
+@@ -0,0 +1,1138 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 + *
 + * X11 side of androix-bridge: windows (one in desktop mode, one per Android task in multi-window
@@ -8433,6 +8433,27 @@ index 0000000..d7e9a3f
 +	return dw * dh * 4;
 +}
 +
++/* Kept out of line so that no local of the caller lives across sigsetjmp() (-Wclobbered). */
++static __attribute__((noinline)) int copy_rows_guarded(uint8_t *stage, const uint8_t *base, int stride,
++                                                       bool contiguous, int dx, int sy, int dw, int n,
++                                                       size_t len)
++{
++	if (sigsetjmp(bus_jmp, 1) != 0) {
++		bus_guard = 0;
++		return -1;
++	}
++	bus_guard = 1;
++	if (contiguous) {
++		memcpy(stage, base + (size_t)sy * (size_t)stride, len);
++	} else {
++		for (int r = 0; r < n; r++)
++			memcpy(stage + (size_t)r * (size_t)dw * 4,
++			       base + (size_t)(sy + r) * (size_t)stride + (size_t)dx * 4, (size_t)dw * 4);
++	}
++	bus_guard = 0;
++	return 0;
++}
++
 +int x11_present_put(struct xwin *w, const uint8_t *base, int stride, int buf_w, int buf_h,
 +                    int dx, int dy, int dw, int dh)
 +{
@@ -8467,22 +8488,8 @@ index 0000000..d7e9a3f
 +		int n = dh - y < rows ? dh - y : rows;
 +		size_t len = (size_t)dw * 4 * (size_t)n;
 +
-+		if (sigsetjmp(bus_jmp, 1) == 0) {
-+			int r;
-+
-+			bus_guard = 1;
-+			if (contiguous) {
-+				memcpy(stage, base + (size_t)(dy + y) * (size_t)stride, len);
-+			} else {
-+				for (r = 0; r < n; r++)
-+					memcpy(stage + (size_t)r * (size_t)dw * 4,
-+					       base + (size_t)(dy + y + r) * (size_t)stride + (size_t)dx * 4, (size_t)dw * 4);
-+			}
-+			bus_guard = 0;
-+		} else {
-+			bus_guard = 0;
++		if (copy_rows_guarded(stage, base, stride, contiguous, dx, dy + y, dw, n, len) < 0)
 +			return -1;   /* client truncated its pool */
-+		}
 +		xcb_put_image(x->conn, XCB_IMAGE_FORMAT_Z_PIXMAP, w->back, x->gc, (uint16_t)dw, (uint16_t)n,
 +		              (int16_t)dx, (int16_t)(dy + y), 0, x->depth, (uint32_t)len, stage);
 +		total += (int)len;
@@ -12707,10 +12714,10 @@ index 0000000..d08fd0e
 +    unittest.main()
 diff --git a/tests/test_bridge.py b/tests/test_bridge.py
 new file mode 100644
-index 0000000..e0fd1af
+index 0000000..01cfcc8
 --- /dev/null
 +++ b/tests/test_bridge.py
-@@ -0,0 +1,829 @@
+@@ -0,0 +1,832 @@
 +"""androix-bridge (Phase 4 + Phase 5, C): built with meson exactly like `make bridge`, then exercised on a private
 +Xvfb with androix-test-client as a stand-in for Android.
 +
@@ -12904,6 +12911,9 @@ index 0000000..e0fd1af
 +            if p.poll() is None:
 +                p.kill()
 +            p.wait()
++            for pipe in (p.stdin, p.stdout, p.stderr):
++                if pipe:
++                    pipe.close()
 +
 +    # -- helpers
 +    def start_bridge(self, *args, env=None, wait_socket=True):
@@ -16430,10 +16440,10 @@ index 0000000..3f6032e
 +    unittest.main()
 diff --git a/tests/test_profiles.py b/tests/test_profiles.py
 new file mode 100644
-index 0000000..fadde15
+index 0000000..f91bf90
 --- /dev/null
 +++ b/tests/test_profiles.py
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,531 @@
 +"""AndroiX Phase 9: image profiles.
 +
 +Real here: the engine's OTA lookup/download/sha256 check against a local HTTP server, waydroid.cfg,
@@ -16836,7 +16846,11 @@ index 0000000..fadde15
 +        os.chmod(self.data + "/app/com.example/secret", 0o600)
 +        self.upper = self.work + "/overlay_rw/system"
 +        self.write(self.upper + "/changed", "system v1")
-+        os.mknod(self.upper + "/deleted", 0o600 | 0o020000, os.makedev(0, 0))     # overlayfs whiteout
++        self.whiteout = True
++        try:
++            os.mknod(self.upper + "/deleted", 0o600 | 0o020000, os.makedev(0, 0))     # overlayfs whiteout
++        except PermissionError:     # some CI containers forbid device nodes, even as root
++            self.whiteout = False
 +        self.xattr = True
 +        try:
 +            os.setxattr(self.data + "/app", "user.inode_cache", b"abc")
@@ -16862,10 +16876,11 @@ index 0000000..fadde15
 +                                                    os.path.join(saved, item)]).decode()
 +        self.assertRegex(listing, r"-rw------- 10123/10123 .*\./app/com\.example/secret")
 +        self.assertRegex(listing, r"drwx\S+ 1000/1000 .* \./\n")
-+        self.assertRegex(listing, r"crw------- 0/0 +0, *0 .*\./system/deleted")
++        if self.whiteout:
++            self.assertRegex(listing, r"crw------- 0/0 +0, *0 .*\./system/deleted")
 +
 +    def test_restore_brings_content_back_and_keeps_the_replaced_data(self):
-+        if not FULL_TAR:
++        if not FULL_TAR and self.whiteout:
 +            os.remove(self.upper + "/deleted")      # the confined tar may not create device nodes
 +        saved = self.backup()
 +        self.write(self.data + "/app/com.example/secret", "v2")
@@ -16885,7 +16900,8 @@ index 0000000..fadde15
 +        st = os.stat(self.data + "/app/com.example/secret")
 +        self.assertEqual((st.st_uid, st.st_mode & 0o777), (10123, 0o600))
 +        self.assertEqual(os.stat(self.data).st_uid, 1000)
-+        self.assertEqual(os.stat(self.upper + "/deleted").st_rdev, 0)
++        if self.whiteout:
++            self.assertEqual(os.stat(self.upper + "/deleted").st_rdev, 0)
 +        if self.xattr:
 +            self.assertEqual(os.getxattr(self.data + "/app", "user.inode_cache"), b"abc")
 +
@@ -19893,10 +19909,10 @@ index 0000000..d703170
 +    return command(args, out)
 diff --git a/tools/actions/display.py b/tools/actions/display.py
 new file mode 100644
-index 0000000..267ee9c
+index 0000000..4661958
 --- /dev/null
 +++ b/tools/actions/display.py
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,553 @@
 +# AndroiX (Phase 4/5): the X11 display backend as seen from Python.
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +#
@@ -20368,6 +20384,8 @@ index 0000000..267ee9c
 +            bridge_proc.terminate()
 +        with suppress(Exception):
 +            bridge_proc.wait(timeout=5)
++        with suppress(Exception):
++            bridge_proc.stderr.close()
 +        with suppress(OSError):
 +            os.unlink(stats)
 +    out("Client:\t\t{} frames in {:.1f} s = {:.1f} fps".format(res["frames"], res["seconds"], res["fps"]))
