@@ -6,15 +6,13 @@
 # It becomes the release tag, the release title and part of the file names, and the build
 # is attached to a DRAFT release (publish it yourself from the Releases page; the tag is
 # created on the commit that was built when you publish).
-# Push / pull_request runs only build + test (artifact "androix-build", no release).
+# Runs only when started by hand: push and pull_request do not trigger it.
 #
 # Does NOT run Android: Actions runners have no binder/LXC (see ANDROIX.md). The bridge is exercised
 # against Xvfb with a synthetic Wayland client, which proves the display path and nothing about Android.
 name: AndroiX build
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
     inputs:
       version:

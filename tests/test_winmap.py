@@ -308,7 +308,7 @@ class WinmapC(unittest.TestCase):
 
     def test_the_case_set_is_broad(self):
         lines = Path(self.cases, "cases.txt").read_text().splitlines()
-        kinds = [l.split()[0] for l in lines]
+        kinds = [line.split()[0] for line in lines]
         self.assertGreaterEqual(kinds.count("ok"), 30)
         self.assertGreaterEqual(kinds.count("err"), 12)
         self.assertGreaterEqual(kinds.count("icon"), 5)

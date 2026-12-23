@@ -1,5 +1,7 @@
 """Runs inside test_dbus_integration.py's private buses: real python-dbus calls from tools.actions.runtime
 against the fake engine services. Prints one JSON document."""
+import io
+from contextlib import redirect_stdout
 import json
 import os
 import subprocess
@@ -50,8 +52,6 @@ os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
 os.environ["XDG_RUNTIME_DIR"] = "/tmp"
 t0 = time.time()
 buf = []
-import io
-from contextlib import redirect_stdout
 with redirect_stdout(io.StringIO()) as so:
     rc = rt.start(types.SimpleNamespace(headless=True, no_wait=False, wait_timeout=30, verbose=False))
 out["start"] = {"rc": rc, "seconds": round(time.time() - t0, 1), "stdout": so.getvalue()}
@@ -93,10 +93,12 @@ loop.run()
 """ % HERE], stdout=subprocess.PIPE, text=True)
 assert real.stdout.readline().strip() == "READY"
 out["real_session_manager"] = rt.session_state()
-real.terminate(); real.wait()
+real.terminate()
+real.wait()
 
 # root service gone: nothing may try to activate it
-container.terminate(); container.wait()
+container.terminate()
+container.wait()
 out["no_service"] = {"container_session": rt.container_session(), "service_up": rt.system_bus_has("id.waydro.Container")}
 for p in procs:
     if p.poll() is None:

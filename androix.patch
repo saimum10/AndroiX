@@ -1,9 +1,9 @@
 diff --git a/.github/workflows/androix-build.yml b/.github/workflows/androix-build.yml
 new file mode 100644
-index 0000000..afb09b1
+index 0000000..f306d9f
 --- /dev/null
 +++ b/.github/workflows/androix-build.yml
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,135 @@
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +# AndroiX build on Debian 13 (trixie): X11 display bridge (C), tests (incl. the bridge on a virtual X server),
 +# staged `make install`, .deb package.
@@ -12,15 +12,13 @@ index 0000000..afb09b1
 +# It becomes the release tag, the release title and part of the file names, and the build
 +# is attached to a DRAFT release (publish it yourself from the Releases page; the tag is
 +# created on the commit that was built when you publish).
-+# Push / pull_request runs only build + test (artifact "androix-build", no release).
++# Runs only when started by hand: push and pull_request do not trigger it.
 +#
 +# Does NOT run Android: Actions runners have no binder/LXC (see ANDROIX.md). The bridge is exercised
 +# against Xvfb with a synthetic Wayland client, which proves the display path and nothing about Android.
 +name: AndroiX build
 +
 +on:
-+  push:
-+  pull_request:
 +  workflow_dispatch:
 +    inputs:
 +      version:
@@ -11375,7 +11373,7 @@ index 458cc93..0000000
 -WantedBy=multi-user.target
 diff --git a/tests/_apps_driver.py b/tests/_apps_driver.py
 new file mode 100644
-index 0000000..8c77f60
+index 0000000..88aecd2
 --- /dev/null
 +++ b/tests/_apps_driver.py
 @@ -0,0 +1,80 @@
@@ -11420,7 +11418,7 @@ index 0000000..8c77f60
 +    loop.run()
 +    sys.exit()
 +
-+from tools.actions import appctl
++from tools.actions import appctl  # noqa: E402  (imported only after the server-mode branch has exited)
 +
 +tmp = tempfile.mkdtemp()
 +service = subprocess.Popen([sys.executable, __file__, "service"], stdout=subprocess.PIPE, text=True)
@@ -11514,12 +11512,14 @@ index 0000000..bd26791
 +    return str(path)
 diff --git a/tests/_dbus_driver.py b/tests/_dbus_driver.py
 new file mode 100644
-index 0000000..42097cb
+index 0000000..e4f115c
 --- /dev/null
 +++ b/tests/_dbus_driver.py
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,106 @@
 +"""Runs inside test_dbus_integration.py's private buses: real python-dbus calls from tools.actions.runtime
 +against the fake engine services. Prints one JSON document."""
++import io
++from contextlib import redirect_stdout
 +import json
 +import os
 +import subprocess
@@ -11570,8 +11570,6 @@ index 0000000..42097cb
 +os.environ["XDG_RUNTIME_DIR"] = "/tmp"
 +t0 = time.time()
 +buf = []
-+import io
-+from contextlib import redirect_stdout
 +with redirect_stdout(io.StringIO()) as so:
 +    rc = rt.start(types.SimpleNamespace(headless=True, no_wait=False, wait_timeout=30, verbose=False))
 +out["start"] = {"rc": rc, "seconds": round(time.time() - t0, 1), "stdout": so.getvalue()}
@@ -11613,10 +11611,12 @@ index 0000000..42097cb
 +""" % HERE], stdout=subprocess.PIPE, text=True)
 +assert real.stdout.readline().strip() == "READY"
 +out["real_session_manager"] = rt.session_state()
-+real.terminate(); real.wait()
++real.terminate()
++real.wait()
 +
 +# root service gone: nothing may try to activate it
-+container.terminate(); container.wait()
++container.terminate()
++container.wait()
 +out["no_service"] = {"container_session": rt.container_session(), "service_up": rt.system_bus_has("id.waydro.Container")}
 +for p in procs:
 +    if p.poll() is None:
@@ -12714,10 +12714,10 @@ index 0000000..d08fd0e
 +    unittest.main()
 diff --git a/tests/test_bridge.py b/tests/test_bridge.py
 new file mode 100644
-index 0000000..01cfcc8
+index 0000000..d7635ff
 --- /dev/null
 +++ b/tests/test_bridge.py
-@@ -0,0 +1,832 @@
+@@ -0,0 +1,834 @@
 +"""androix-bridge (Phase 4 + Phase 5, C): built with meson exactly like `make bridge`, then exercised on a private
 +Xvfb with androix-test-client as a stand-in for Android.
 +
@@ -13222,7 +13222,7 @@ index 0000000..01cfcc8
 +        self.assertEqual((st["window"]["width"], st["window"]["height"]), (640, 400))
 +        info = dp.status_info(self.env)
 +        self.assertTrue(info["bridge_running"])
-+        self.assertTrue(any("wl_shm" in l for l in info["acceleration"]) or any("bridge -> X11" in l for l in info["acceleration"]))
++        self.assertTrue(any("wl_shm" in line for line in info["acceleration"]) or any("bridge -> X11" in line for line in info["acceleration"]))
 +        self.assertEqual(dp.show_window(), pid)
 +        self.assertTrue(dp.stop_bridge())
 +        for _ in range(50):
@@ -13300,8 +13300,10 @@ index 0000000..01cfcc8
 +        w2 = self.wait_windows("waydroid.com.example.two", 1)[0]
 +        self.assertNotEqual(w1, w2)
 +        self.assertEqual(self.windows("androix$"), [])                    # no empty desktop window in this mode
-+        name = lambda w: subprocess.run(["xdotool", "getwindowname", w], env=self.env, capture_output=True,
-+                                        text=True).stdout.strip()
++        def name(w):
++            return subprocess.run(["xdotool", "getwindowname", w], env=self.env, capture_output=True,
++                                  text=True).stdout.strip()
++
 +        self.assertEqual((name(w1), name(w2)), ("One", "Two"))
 +        self.assertIn('"waydroid.com.example.one", "waydroid.com.example.one"', self.xprop(w1, "WM_CLASS"))
 +        self.assertIn("_NET_WM_PID", self.xprop(w1, "_NET_WM_PID"))
@@ -14769,10 +14771,10 @@ index 0000000..bd711bc
 +    unittest.main()
 diff --git a/tests/test_doctor.py b/tests/test_doctor.py
 new file mode 100644
-index 0000000..9e5beb2
+index 0000000..705cd53
 --- /dev/null
 +++ b/tests/test_doctor.py
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,297 @@
 +"""`androix doctor`: every check against a fake host, plus the standard-library-only entry path."""
 +import io
 +import json
@@ -15015,7 +15017,8 @@ index 0000000..9e5beb2
 +
 +class DoctorOutput(unittest.TestCase):
 +    def test_exit_code_and_json(self):
-+        class A: json = True
++        class A:
++            json = True
 +        out = io.StringIO()
 +        rc = doctor.run(A, host=good_host(), out=out)
 +        data = json.loads(out.getvalue())
@@ -15071,10 +15074,10 @@ index 0000000..9e5beb2
 +    unittest.main()
 diff --git a/tests/test_engine_patches.py b/tests/test_engine_patches.py
 new file mode 100644
-index 0000000..4c8f458
+index 0000000..7fcd6ed
 --- /dev/null
 +++ b/tests/test_engine_patches.py
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,275 @@
 +"""The small changes AndroiX makes inside the Waydroid engine (Phase 3)."""
 +import logging
 +import os
@@ -15221,9 +15224,9 @@ index 0000000..4c8f458
 +
 +    def test_normal_session_binds_wayland_and_pulse_as_before(self):
 +        lines = self.generate(False)
-+        wl = [l for l in lines if "wayland" in l]
++        wl = [line for line in lines if "wayland" in line]
 +        self.assertEqual(wl, ["lxc.mount.entry = /run/user/1000/wayland-0 run/xdg/wayland-0 none rbind,create=file 0 0"])
-+        pulse = [l for l in lines if "pulse" in l]
++        pulse = [line for line in lines if "pulse" in line]
 +        self.assertEqual(pulse, ["lxc.mount.entry = /run/user/1000/pulse/native run/xdg/pulse/native none rbind,create=file 0 0"])
 +
 +    def test_the_bridge_socket_is_mounted_where_android_expects_wayland_0(self):
@@ -15235,17 +15238,17 @@ index 0000000..4c8f458
 +            with mock.patch.object(lxc.tools.helpers.run, "user", return_value=0):
 +                lxc.generate_session_lxc_config(args, session)
 +            lines = Path(work, "config_session").read_text().splitlines()
-+        self.assertEqual([l for l in lines if "wayland" in l or "androix-0" in l],
++        self.assertEqual([line for line in lines if "wayland" in line or "androix-0" in line],
 +                         ["lxc.mount.entry = /run/user/1000/androix-0 run/xdg/wayland-0 none rbind,create=file 0 0"])
 +
 +    def test_headless_has_no_wayland_bind_and_optional_pulse(self):
 +        lines = self.generate(True)
-+        self.assertEqual([l for l in lines if "wayland" in l], [])
-+        pulse = [l for l in lines if "pulse" in l]
++        self.assertEqual([line for line in lines if "wayland" in line], [])
++        pulse = [line for line in lines if "pulse" in line]
 +        self.assertEqual(len(pulse), 1)
 +        self.assertIn("rbind,create=file,optional 0 0", pulse[0])
-+        self.assertTrue(any(l.endswith("data none rbind 0 0") for l in lines))  # userdata is still bound
-+        self.assertTrue(any("tmpfs run/xdg" in l or "/run/xdg" in l for l in lines))  # XDG_RUNTIME_DIR mount stays
++        self.assertTrue(any(line.endswith("data none rbind 0 0") for line in lines))  # userdata is still bound
++        self.assertTrue(any("tmpfs run/xdg" in line or "/run/xdg" in line for line in lines))  # XDG_RUNTIME_DIR mount stays
 +
 +    def test_old_container_service_without_the_key_means_not_headless(self):
 +        with tempfile.TemporaryDirectory() as work:
@@ -15253,7 +15256,7 @@ index 0000000..4c8f458
 +                       "waydroid_data": "/d", "user_id": "1"}
 +            with mock.patch.object(lxc.tools.helpers.run, "user", return_value=0):
 +                lxc.generate_session_lxc_config(types.SimpleNamespace(work=work), session)
-+            self.assertTrue(any("wayland" in l for l in Path(work, "config_session").read_text().splitlines()))
++            self.assertTrue(any("wayland" in line for line in Path(work, "config_session").read_text().splitlines()))
 +
 +
 +class ContainerStop(unittest.TestCase):
@@ -15282,7 +15285,6 @@ index 0000000..4c8f458
 +            p.start()
 +        try:
 +            args = types.SimpleNamespace()
-+            logs = []
 +            with self.assertLogs(level="DEBUG") as captured:
 +                cm.stop(args)
 +                logging.debug("sentinel")  # assertLogs needs at least one record
@@ -15295,13 +15297,13 @@ index 0000000..4c8f458
 +        elapsed, logs, umount = self.run_stop(["RUNNING", "RUNNING", "RUNNING", "STOPPED"])
 +        self.assertLess(elapsed, 5)
 +        umount.assert_called_once()
-+        self.assertFalse([l for l in logs if "did not reach STOPPED" in l])
++        self.assertFalse([line for line in logs if "did not reach STOPPED" in line])
 +
 +    def test_a_container_that_never_stops_cannot_hang_the_service(self):
 +        elapsed, logs, umount = self.run_stop(["RUNNING"])
 +        self.assertGreaterEqual(elapsed, 30)
 +        self.assertLess(elapsed, 40)
-+        self.assertTrue([l for l in logs if "did not reach STOPPED within 30 seconds" in l])
++        self.assertTrue([line for line in logs if "did not reach STOPPED within 30 seconds" in line])
 +        umount.assert_called_once()  # teardown continues
 +
 +    def test_teardown_errors_are_no_longer_hidden_at_debug_level(self):
@@ -15491,7 +15493,7 @@ index 0000000..ed5a0c6
 +    unittest.main()
 diff --git a/tests/test_input.py b/tests/test_input.py
 new file mode 100644
-index 0000000..ead5c87
+index 0000000..d65f6e2
 --- /dev/null
 +++ b/tests/test_input.py
 @@ -0,0 +1,388 @@
@@ -15554,7 +15556,7 @@ index 0000000..ead5c87
 +
 +
 +def keys(lines):
-+    return [(int(l.split()[1]), int(l.split()[2])) for l in lines if l.startswith("key ")]
++    return [(int(line.split()[1]), int(line.split()[2])) for line in lines if line.startswith("key ")]
 +
 +
 +@unittest.skipUnless(CAN_INPUT and shutil.which("setxkbmap"), "Xvfb/xdotool/openbox or the build dependencies are missing")
@@ -15695,13 +15697,13 @@ index 0000000..ead5c87
 +        for p in parts:
 +            self.ctl("type " + p)
 +        lines = log.drain(2.0)
-+        self.assertEqual("".join(l[len("clipboard "):] for l in lines if l.startswith("clipboard ")), "".join(parts))
++        self.assertEqual("".join(line[len("clipboard "):] for line in lines if line.startswith("clipboard ")), "".join(parts))
 +
 +    def test_ascii_text_is_typed_without_the_clipboard(self):
 +        _, log, _ = self.up()
 +        self.ctl("type aB?")
 +        lines = log.drain(0.8)
-+        self.assertFalse([l for l in lines if l.startswith("clipboard")])
++        self.assertFalse([line for line in lines if line.startswith("clipboard")])
 +        self.assertEqual(keys(lines), [(K_A, 1), (K_A, 0), (K_SHIFT, 1), (K_B, 1), (K_B, 0), (K_SHIFT, 0),
 +                                       (K_SHIFT, 1), (53, 1), (53, 0), (K_SHIFT, 0)])
 +
@@ -15754,7 +15756,7 @@ index 0000000..ead5c87
 +        self.move(win, 100, 50)
 +        log.wait("motion 100 50")
 +        self.xdo("click", 1, "click", 3, "click", 2)
-+        got = [l for l in log.drain() if l.startswith("button")]
++        got = [line for line in log.drain() if line.startswith("button")]
 +        self.assertEqual(got, ["button %d %d" % (b, s) for b in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE) for s in (1, 0)])
 +
 +    def test_drag_outside_the_window_is_clamped_and_released(self):
@@ -15776,7 +15778,7 @@ index 0000000..ead5c87
 +        log.drain()
 +        for button, axis, value in ((4, 0, -10), (5, 0, 10), (6, 1, -10), (7, 1, 10)):
 +            self.xdo("click", button)
-+            lines = [l for l in log.drain(0.3) if l.startswith("axis")]
++            lines = [line for line in log.drain(0.3) if line.startswith("axis")]
 +            self.assertEqual(lines, ["axis-source 0", "axis-discrete %d %d" % (axis, value // 10),
 +                                     "axis %d %d" % (axis, value)])
 +
@@ -15787,7 +15789,7 @@ index 0000000..ead5c87
 +        self.xdo("click", 3)
 +        lines = log.drain()
 +        self.assertEqual(keys(lines), [(K_BACK, 1), (K_BACK, 0)])
-+        self.assertFalse([l for l in lines if l.startswith("button")])
++        self.assertFalse([line for line in lines if line.startswith("button")])
 +
 +    def test_touch_mode_turns_the_left_button_into_a_finger(self):
 +        bridge, log, win = self.up("--pointer", "touch")
@@ -15799,7 +15801,7 @@ index 0000000..ead5c87
 +        log.wait("touch-motion 90 120")
 +        self.xdo("mouseup", 1)
 +        log.wait("touch-up")
-+        self.assertFalse([l for l in log.drain() if l.startswith("button")])
++        self.assertFalse([line for line in log.drain() if line.startswith("button")])
 +        self.ctl("set pointer mouse")
 +        time.sleep(0.2)
 +        self.xdo("click", 1)
@@ -15871,7 +15873,7 @@ index 0000000..ead5c87
 +            self.assertIn("button %d 1" % BTN_LEFT, mine)
 +            other = logs[1 - i].drain(0.1)
 +            self.assertEqual(keys(other), [])
-+            self.assertFalse([l for l in other if l.startswith("button")])
++            self.assertFalse([line for line in other if line.startswith("button")])
 +        self.assertIsNone(bridge.poll())
 +
 +
@@ -16173,10 +16175,10 @@ index 0000000..e2084db
 +    unittest.main()
 diff --git a/tests/test_manager.py b/tests/test_manager.py
 new file mode 100644
-index 0000000..8d911e3
+index 0000000..6416cb3
 --- /dev/null
 +++ b/tests/test_manager.py
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,229 @@
 +"""Phase 10: the Manager window. The model runs for real; GTK/libadwaita are REPLACED by recording
 +fakes, so this checks the window's logic, not that the widgets exist or look right."""
 +import ctypes
@@ -16301,7 +16303,8 @@ index 0000000..8d911e3
 +                                                                            "images_present": True}])
 +            return self.result
 +
-+        thread = lambda target, daemon: types.SimpleNamespace(start=target)
++        def thread(target, daemon):
++            return types.SimpleNamespace(start=target)
 +        for patch in (mock.patch.object(model, "run", run), mock.patch.object(gui.threading, "Thread", thread),
 +                      mock.patch("tools.actions.desktopctl.apps_dir", return_value=self.tmp),
 +                      mock.patch.object(desktop, "autostart_enabled", return_value=False)):
@@ -16977,7 +16980,7 @@ index 0000000..f91bf90
 +    unittest.main()
 diff --git a/tests/test_runtime.py b/tests/test_runtime.py
 new file mode 100644
-index 0000000..599f94e
+index 0000000..62352b2
 --- /dev/null
 +++ b/tests/test_runtime.py
 @@ -0,0 +1,551 @@
@@ -17081,7 +17084,7 @@ index 0000000..599f94e
 +    def test_success_after_boot(self):
 +        rc, lines, _ = self.run_wait([None, st("false"), st("false"), st("true")])
 +        self.assertEqual(rc, rt.EXIT_OK)
-+        self.assertEqual([l.split(".")[0].strip() for l in lines], ["session", "container", "android"])
++        self.assertEqual([line.split(".")[0].strip() for line in lines], ["session", "container", "android"])
 +
 +    def test_timeout_keeps_session_and_says_so(self):
 +        rc, lines, clock = self.run_wait([st("false")], timeout=10)
@@ -18011,7 +18014,7 @@ index 0000000..95449a0
 +    unittest.main()
 diff --git a/tests/test_winmap.py b/tests/test_winmap.py
 new file mode 100644
-index 0000000..7eae29c
+index 0000000..6080932
 --- /dev/null
 +++ b/tests/test_winmap.py
 @@ -0,0 +1,337 @@
@@ -18325,7 +18328,7 @@ index 0000000..7eae29c
 +
 +    def test_the_case_set_is_broad(self):
 +        lines = Path(self.cases, "cases.txt").read_text().splitlines()
-+        kinds = [l.split()[0] for l in lines]
++        kinds = [line.split()[0] for line in lines]
 +        self.assertGreaterEqual(kinds.count("ok"), 30)
 +        self.assertGreaterEqual(kinds.count("err"), 12)
 +        self.assertGreaterEqual(kinds.count("icon"), 5)
@@ -19909,7 +19912,7 @@ index 0000000..d703170
 +    return command(args, out)
 diff --git a/tools/actions/display.py b/tools/actions/display.py
 new file mode 100644
-index 0000000..4661958
+index 0000000..738ae65
 --- /dev/null
 +++ b/tools/actions/display.py
 @@ -0,0 +1,553 @@
@@ -20075,7 +20078,7 @@ index 0000000..4661958
 +    except (OSError, subprocess.SubprocessError) as e:
 +        raise DisplayError("cannot run {}: {}".format(bridge, e))
 +    if r.returncode != 0:
-+        msg = "\n".join(l.replace("androix-bridge: ", "") for l in r.stderr.strip().splitlines()[-4:])
++        msg = "\n".join(line.replace("androix-bridge: ", "") for line in r.stderr.strip().splitlines()[-4:])
 +        raise DisplayError("the X11 display is not usable:\n  " + (msg or "androix-bridge --probe failed"))
 +    try:
 +        return json.loads(r.stdout)
@@ -20170,7 +20173,7 @@ index 0000000..4661958
 +            _forget_bridge()
 +            tail = runtime.tail_file(log_path, 6)
 +            raise DisplayError("androix-bridge exited immediately (code {}):\n  | {}\n  Full log: {}".format(
-+                proc.returncode, "\n  | ".join(l.replace("androix-bridge: ", "") for l in tail), log_path))
++                proc.returncode, "\n  | ".join(line.replace("androix-bridge: ", "") for line in tail), log_path))
 +        if now() >= deadline:
 +            with suppress(OSError):
 +                proc.terminate()
@@ -24640,10 +24643,10 @@ index 0000000..b476ae2
 +    return lines
 diff --git a/tools/helpers/x11clip.py b/tools/helpers/x11clip.py
 new file mode 100644
-index 0000000..d99f294
+index 0000000..767ed15
 --- /dev/null
 +++ b/tools/helpers/x11clip.py
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,366 @@
 +# AndroiX (Phase 7): the X11 CLIPBOARD from Python, with libX11 through ctypes (no xclip, no pyclip).
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +#
@@ -24778,7 +24781,8 @@ index 0000000..d99f294
 +        root = self._x.XDefaultRootWindow(self._d)
 +        self._win = self._x.XCreateSimpleWindow(self._d, root, -10, -10, 1, 1, 0, 0, 0)
 +        self._x.XSelectInput(self._d, self._win, _PROPERTY_CHANGE_MASK)
-+        atom = lambda n: self._x.XInternAtom(self._d, n.encode(), 0)
++        def atom(n):
++            return self._x.XInternAtom(self._d, n.encode(), 0)
 +        self._clipboard, self._utf8, self._targets = atom("CLIPBOARD"), atom("UTF8_STRING"), atom("TARGETS")
 +        self._text, self._text_utf8 = atom("TEXT"), atom("text/plain;charset=utf-8")
 +        self._text_plain, self._incr = atom("text/plain"), atom("INCR")

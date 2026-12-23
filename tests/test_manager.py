@@ -122,7 +122,8 @@ class Window(unittest.TestCase):
                                                                             "images_present": True}])
             return self.result
 
-        thread = lambda target, daemon: types.SimpleNamespace(start=target)
+        def thread(target, daemon):
+            return types.SimpleNamespace(start=target)
         for patch in (mock.patch.object(model, "run", run), mock.patch.object(gui.threading, "Thread", thread),
                       mock.patch("tools.actions.desktopctl.apps_dir", return_value=self.tmp),
                       mock.patch.object(desktop, "autostart_enabled", return_value=False)):

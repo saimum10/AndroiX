@@ -39,7 +39,7 @@ if sys.argv[1:] == ["service"]:
     loop.run()
     sys.exit()
 
-from tools.actions import appctl
+from tools.actions import appctl  # noqa: E402  (imported only after the server-mode branch has exited)
 
 tmp = tempfile.mkdtemp()
 service = subprocess.Popen([sys.executable, __file__, "service"], stdout=subprocess.PIPE, text=True)

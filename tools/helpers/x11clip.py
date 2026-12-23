@@ -132,7 +132,8 @@ class X11Clipboard:
         root = self._x.XDefaultRootWindow(self._d)
         self._win = self._x.XCreateSimpleWindow(self._d, root, -10, -10, 1, 1, 0, 0, 0)
         self._x.XSelectInput(self._d, self._win, _PROPERTY_CHANGE_MASK)
-        atom = lambda n: self._x.XInternAtom(self._d, n.encode(), 0)
+        def atom(n):
+            return self._x.XInternAtom(self._d, n.encode(), 0)
         self._clipboard, self._utf8, self._targets = atom("CLIPBOARD"), atom("UTF8_STRING"), atom("TARGETS")
         self._text, self._text_utf8 = atom("TEXT"), atom("text/plain;charset=utf-8")
         self._text_plain, self._incr = atom("text/plain"), atom("INCR")

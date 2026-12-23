@@ -160,7 +160,7 @@ def probe(environ=None, bridge=None, run=subprocess.run):
     except (OSError, subprocess.SubprocessError) as e:
         raise DisplayError("cannot run {}: {}".format(bridge, e))
     if r.returncode != 0:
-        msg = "\n".join(l.replace("androix-bridge: ", "") for l in r.stderr.strip().splitlines()[-4:])
+        msg = "\n".join(line.replace("androix-bridge: ", "") for line in r.stderr.strip().splitlines()[-4:])
         raise DisplayError("the X11 display is not usable:\n  " + (msg or "androix-bridge --probe failed"))
     try:
         return json.loads(r.stdout)
@@ -255,7 +255,7 @@ def start_bridge(environ, opts, timeout=10.0, popen=subprocess.Popen, now=time.m
             _forget_bridge()
             tail = runtime.tail_file(log_path, 6)
             raise DisplayError("androix-bridge exited immediately (code {}):\n  | {}\n  Full log: {}".format(
-                proc.returncode, "\n  | ".join(l.replace("androix-bridge: ", "") for l in tail), log_path))
+                proc.returncode, "\n  | ".join(line.replace("androix-bridge: ", "") for line in tail), log_path))
         if now() >= deadline:
             with suppress(OSError):
                 proc.terminate()

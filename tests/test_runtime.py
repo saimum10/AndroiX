@@ -98,7 +98,7 @@ class WaitReady(StateDirMixin, unittest.TestCase):
     def test_success_after_boot(self):
         rc, lines, _ = self.run_wait([None, st("false"), st("false"), st("true")])
         self.assertEqual(rc, rt.EXIT_OK)
-        self.assertEqual([l.split(".")[0].strip() for l in lines], ["session", "container", "android"])
+        self.assertEqual([line.split(".")[0].strip() for line in lines], ["session", "container", "android"])
 
     def test_timeout_keeps_session_and_says_so(self):
         rc, lines, clock = self.run_wait([st("false")], timeout=10)

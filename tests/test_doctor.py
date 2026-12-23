@@ -240,7 +240,8 @@ class DoctorChecks(unittest.TestCase):
 
 class DoctorOutput(unittest.TestCase):
     def test_exit_code_and_json(self):
-        class A: json = True
+        class A:
+            json = True
         out = io.StringIO()
         rc = doctor.run(A, host=good_host(), out=out)
         data = json.loads(out.getvalue())

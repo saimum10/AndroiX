@@ -502,7 +502,7 @@ class PythonSideWithTheRealBridge(unittest.TestCase):
         self.assertEqual((st["window"]["width"], st["window"]["height"]), (640, 400))
         info = dp.status_info(self.env)
         self.assertTrue(info["bridge_running"])
-        self.assertTrue(any("wl_shm" in l for l in info["acceleration"]) or any("bridge -> X11" in l for l in info["acceleration"]))
+        self.assertTrue(any("wl_shm" in line for line in info["acceleration"]) or any("bridge -> X11" in line for line in info["acceleration"]))
         self.assertEqual(dp.show_window(), pid)
         self.assertTrue(dp.stop_bridge())
         for _ in range(50):
@@ -580,8 +580,10 @@ class MultiWindow(OnXvfb):
         w2 = self.wait_windows("waydroid.com.example.two", 1)[0]
         self.assertNotEqual(w1, w2)
         self.assertEqual(self.windows("androix$"), [])                    # no empty desktop window in this mode
-        name = lambda w: subprocess.run(["xdotool", "getwindowname", w], env=self.env, capture_output=True,
-                                        text=True).stdout.strip()
+        def name(w):
+            return subprocess.run(["xdotool", "getwindowname", w], env=self.env, capture_output=True,
+                                  text=True).stdout.strip()
+
         self.assertEqual((name(w1), name(w2)), ("One", "Two"))
         self.assertIn('"waydroid.com.example.one", "waydroid.com.example.one"', self.xprop(w1, "WM_CLASS"))
         self.assertIn("_NET_WM_PID", self.xprop(w1, "_NET_WM_PID"))

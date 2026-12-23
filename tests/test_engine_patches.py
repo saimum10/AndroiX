@@ -144,9 +144,9 @@ class LxcSessionConfig(unittest.TestCase):
 
     def test_normal_session_binds_wayland_and_pulse_as_before(self):
         lines = self.generate(False)
-        wl = [l for l in lines if "wayland" in l]
+        wl = [line for line in lines if "wayland" in line]
         self.assertEqual(wl, ["lxc.mount.entry = /run/user/1000/wayland-0 run/xdg/wayland-0 none rbind,create=file 0 0"])
-        pulse = [l for l in lines if "pulse" in l]
+        pulse = [line for line in lines if "pulse" in line]
         self.assertEqual(pulse, ["lxc.mount.entry = /run/user/1000/pulse/native run/xdg/pulse/native none rbind,create=file 0 0"])
 
     def test_the_bridge_socket_is_mounted_where_android_expects_wayland_0(self):
@@ -158,17 +158,17 @@ class LxcSessionConfig(unittest.TestCase):
             with mock.patch.object(lxc.tools.helpers.run, "user", return_value=0):
                 lxc.generate_session_lxc_config(args, session)
             lines = Path(work, "config_session").read_text().splitlines()
-        self.assertEqual([l for l in lines if "wayland" in l or "androix-0" in l],
+        self.assertEqual([line for line in lines if "wayland" in line or "androix-0" in line],
                          ["lxc.mount.entry = /run/user/1000/androix-0 run/xdg/wayland-0 none rbind,create=file 0 0"])
 
     def test_headless_has_no_wayland_bind_and_optional_pulse(self):
         lines = self.generate(True)
-        self.assertEqual([l for l in lines if "wayland" in l], [])
-        pulse = [l for l in lines if "pulse" in l]
+        self.assertEqual([line for line in lines if "wayland" in line], [])
+        pulse = [line for line in lines if "pulse" in line]
         self.assertEqual(len(pulse), 1)
         self.assertIn("rbind,create=file,optional 0 0", pulse[0])
-        self.assertTrue(any(l.endswith("data none rbind 0 0") for l in lines))  # userdata is still bound
-        self.assertTrue(any("tmpfs run/xdg" in l or "/run/xdg" in l for l in lines))  # XDG_RUNTIME_DIR mount stays
+        self.assertTrue(any(line.endswith("data none rbind 0 0") for line in lines))  # userdata is still bound
+        self.assertTrue(any("tmpfs run/xdg" in line or "/run/xdg" in line for line in lines))  # XDG_RUNTIME_DIR mount stays
 
     def test_old_container_service_without_the_key_means_not_headless(self):
         with tempfile.TemporaryDirectory() as work:
@@ -176,7 +176,7 @@ class LxcSessionConfig(unittest.TestCase):
                        "waydroid_data": "/d", "user_id": "1"}
             with mock.patch.object(lxc.tools.helpers.run, "user", return_value=0):
                 lxc.generate_session_lxc_config(types.SimpleNamespace(work=work), session)
-            self.assertTrue(any("wayland" in l for l in Path(work, "config_session").read_text().splitlines()))
+            self.assertTrue(any("wayland" in line for line in Path(work, "config_session").read_text().splitlines()))
 
 
 class ContainerStop(unittest.TestCase):
@@ -205,7 +205,6 @@ class ContainerStop(unittest.TestCase):
             p.start()
         try:
             args = types.SimpleNamespace()
-            logs = []
             with self.assertLogs(level="DEBUG") as captured:
                 cm.stop(args)
                 logging.debug("sentinel")  # assertLogs needs at least one record
@@ -218,13 +217,13 @@ class ContainerStop(unittest.TestCase):
         elapsed, logs, umount = self.run_stop(["RUNNING", "RUNNING", "RUNNING", "STOPPED"])
         self.assertLess(elapsed, 5)
         umount.assert_called_once()
-        self.assertFalse([l for l in logs if "did not reach STOPPED" in l])
+        self.assertFalse([line for line in logs if "did not reach STOPPED" in line])
 
     def test_a_container_that_never_stops_cannot_hang_the_service(self):
         elapsed, logs, umount = self.run_stop(["RUNNING"])
         self.assertGreaterEqual(elapsed, 30)
         self.assertLess(elapsed, 40)
-        self.assertTrue([l for l in logs if "did not reach STOPPED within 30 seconds" in l])
+        self.assertTrue([line for line in logs if "did not reach STOPPED within 30 seconds" in line])
         umount.assert_called_once()  # teardown continues
 
     def test_teardown_errors_are_no_longer_hidden_at_debug_level(self):

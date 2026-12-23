@@ -57,7 +57,7 @@ class Log:
 
 
 def keys(lines):
-    return [(int(l.split()[1]), int(l.split()[2])) for l in lines if l.startswith("key ")]
+    return [(int(line.split()[1]), int(line.split()[2])) for line in lines if line.startswith("key ")]
 
 
 @unittest.skipUnless(CAN_INPUT and shutil.which("setxkbmap"), "Xvfb/xdotool/openbox or the build dependencies are missing")
@@ -198,13 +198,13 @@ class Input(OnXvfb):
         for p in parts:
             self.ctl("type " + p)
         lines = log.drain(2.0)
-        self.assertEqual("".join(l[len("clipboard "):] for l in lines if l.startswith("clipboard ")), "".join(parts))
+        self.assertEqual("".join(line[len("clipboard "):] for line in lines if line.startswith("clipboard ")), "".join(parts))
 
     def test_ascii_text_is_typed_without_the_clipboard(self):
         _, log, _ = self.up()
         self.ctl("type aB?")
         lines = log.drain(0.8)
-        self.assertFalse([l for l in lines if l.startswith("clipboard")])
+        self.assertFalse([line for line in lines if line.startswith("clipboard")])
         self.assertEqual(keys(lines), [(K_A, 1), (K_A, 0), (K_SHIFT, 1), (K_B, 1), (K_B, 0), (K_SHIFT, 0),
                                        (K_SHIFT, 1), (53, 1), (53, 0), (K_SHIFT, 0)])
 
@@ -257,7 +257,7 @@ class Input(OnXvfb):
         self.move(win, 100, 50)
         log.wait("motion 100 50")
         self.xdo("click", 1, "click", 3, "click", 2)
-        got = [l for l in log.drain() if l.startswith("button")]
+        got = [line for line in log.drain() if line.startswith("button")]
         self.assertEqual(got, ["button %d %d" % (b, s) for b in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE) for s in (1, 0)])
 
     def test_drag_outside_the_window_is_clamped_and_released(self):
@@ -279,7 +279,7 @@ class Input(OnXvfb):
         log.drain()
         for button, axis, value in ((4, 0, -10), (5, 0, 10), (6, 1, -10), (7, 1, 10)):
             self.xdo("click", button)
-            lines = [l for l in log.drain(0.3) if l.startswith("axis")]
+            lines = [line for line in log.drain(0.3) if line.startswith("axis")]
             self.assertEqual(lines, ["axis-source 0", "axis-discrete %d %d" % (axis, value // 10),
                                      "axis %d %d" % (axis, value)])
 
@@ -290,7 +290,7 @@ class Input(OnXvfb):
         self.xdo("click", 3)
         lines = log.drain()
         self.assertEqual(keys(lines), [(K_BACK, 1), (K_BACK, 0)])
-        self.assertFalse([l for l in lines if l.startswith("button")])
+        self.assertFalse([line for line in lines if line.startswith("button")])
 
     def test_touch_mode_turns_the_left_button_into_a_finger(self):
         bridge, log, win = self.up("--pointer", "touch")
@@ -302,7 +302,7 @@ class Input(OnXvfb):
         log.wait("touch-motion 90 120")
         self.xdo("mouseup", 1)
         log.wait("touch-up")
-        self.assertFalse([l for l in log.drain() if l.startswith("button")])
+        self.assertFalse([line for line in log.drain() if line.startswith("button")])
         self.ctl("set pointer mouse")
         time.sleep(0.2)
         self.xdo("click", 1)
@@ -374,7 +374,7 @@ class Input(OnXvfb):
             self.assertIn("button %d 1" % BTN_LEFT, mine)
             other = logs[1 - i].drain(0.1)
             self.assertEqual(keys(other), [])
-            self.assertFalse([l for l in other if l.startswith("button")])
+            self.assertFalse([line for line in other if line.startswith("button")])
         self.assertIsNone(bridge.poll())
 
 
