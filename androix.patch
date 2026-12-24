@@ -15110,10 +15110,10 @@ index 0000000..3c85962
 +json.dump(state, open(path, "w"))
 diff --git a/tests/_wl_wire.py b/tests/_wl_wire.py
 new file mode 100644
-index 0000000..97cfa5e
+index 0000000..ce7ab10
 --- /dev/null
 +++ b/tests/_wl_wire.py
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,181 @@
 +# AndroiX (Phase 7): a tiny Wayland client speaking the wire protocol, standing in for the image's
 +# hwcomposer in the clipboard tests. Only what the clipboard needs.
 +# SPDX-License-Identifier: GPL-3.0-or-later
@@ -15174,7 +15174,10 @@ index 0000000..97cfa5e
 +
 +    def roundtrip(self, timeout=5):
 +        cb = self._new("callback")
-+        self._send(1, 0, struct.pack("<I", cb))
++        try:
++            self._send(1, 0, struct.pack("<I", cb))
++        except ConnectionError:
++            pass  # the server hung up first (after a protocol error); its reason is still waiting to be read
 +        end = time.monotonic() + timeout
 +        while self.kind.get(cb) == "callback":
 +            if not self.dispatch(end - time.monotonic()):

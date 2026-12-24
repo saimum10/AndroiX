@@ -58,7 +58,10 @@ class Android:
 
     def roundtrip(self, timeout=5):
         cb = self._new("callback")
-        self._send(1, 0, struct.pack("<I", cb))
+        try:
+            self._send(1, 0, struct.pack("<I", cb))
+        except ConnectionError:
+            pass  # the server hung up first (after a protocol error); its reason is still waiting to be read
         end = time.monotonic() + timeout
         while self.kind.get(cb) == "callback":
             if not self.dispatch(end - time.monotonic()):
