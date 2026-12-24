@@ -1,9 +1,9 @@
 diff --git a/.github/workflows/androix-build.yml b/.github/workflows/androix-build.yml
 new file mode 100644
-index 0000000..77f2728
+index 0000000..f8698c2
 --- /dev/null
 +++ b/.github/workflows/androix-build.yml
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,167 @@
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +# AndroiX build on Debian 13 (trixie): X11 display bridge (C), tests (incl. the bridge on a virtual X server),
 +# staged `make install`, .deb package.
@@ -47,7 +47,8 @@ index 0000000..77f2728
 +            libxcb-randr0-dev libxcb-keysyms1-dev zlib1g-dev \
 +            libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-imdkit-dev libgbm-dev x11-xkb-utils xclip \
 +            xvfb x11-apps x11-utils xdotool openbox \
-+            python3 python3-pil python3-dbus python3-gi dbus systemd
++            python3 python3-pil python3-dbus python3-gi dbus systemd \
++            python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xauth
 +
 +      - uses: actions/checkout@v7
 +
@@ -172,10 +173,10 @@ index 0000000..77f2728
 +            --notes "AndroiX $VERSION - build of commit $GITHUB_SHA. Contents: the Debian 13 package (.deb), staged install tree (androix-$VERSION-stage.tar.gz, includes the X11 bridge), the bridge and test-client binaries, and a synthetic benchmark. Whether Android shows up in the X11 window is verified on real hardware, not by this build (see ANDROIX.md)."
 diff --git a/ANDROIX.md b/ANDROIX.md
 new file mode 100644
-index 0000000..256d196
+index 0000000..65dca2a
 --- /dev/null
 +++ b/ANDROIX.md
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,302 @@
 +# AndroiX (Waydroid source-এর ওপর patch)
 +
 +**Debian package:** `scripts/build-deb.sh` — বিস্তারিত `docs/USER_GUIDE.md`।
@@ -310,6 +311,38 @@ index 0000000..256d196
 +- Bridge dropped ফাইল `PATH`-এর `androix`-কে দেয়; source tree থেকে চালালে `ANDROIX_DROP_HANDLER=/path/waydroid.py` সেট করুন।
 +- **Untested:** আসল Android image ও আসল USB hardware-এ কিছুই চালানো হয়নি।
 +
++## Gaming input — Phase 1: Keyboard ও WASD (নতুন prompt)
++Game mode চালু থাকলে mapped key-গুলো Android-এ key হিসেবে না গিয়ে **touch** হিসেবে যায়। ডিফল্টে বন্ধ, তাই সাধারণ typing আগের মতোই।
++
++```bash
++androix input game on            # off | toggle; অথবা window-তে Ctrl+Alt+G
++androix input game               # বর্তমান key map
++androix input game joystick 18 72 14   # X Y radius (window-এর %; radius উচ্চতার %)
++androix input game map m 50 40   # M চাপলে (50%, 40%) জায়গায় touch
++androix input game unmap q
++androix input game reset
++```
++- WASD ও Arrow key: একটি virtual joystick (diagonal সহ; বিপরীত key একে অন্যকে বাতিল করে)।
++- ডিফল্ট button (X%, Y%): Space 88,72; Shift 76,86; Ctrl 90,89; Enter 93,50; E 77,58; R 82,42; F 69,72; Q 66,56। গেমভেদে position মিলিয়ে নিতে হবে (visual editor: Phase 3)।
++- একসঙ্গে joystick + ৮টি button। Key ছাড়লে, window focus হারালে বা game mode বন্ধ করলে সব touch ছেড়ে দেওয়া হয়।
++- Alt/Super shortcut ও unmapped key আগের মতো কাজ করে। গেমের chat-এ লিখতে game mode বন্ধ করুন।
++- **Untested:** আসল Android image ও গেমে চালানো হয়নি।
++
++### Phase 2: Mouse ও Camera
++Game mode চালু হলে cursor capture হয়: mouse নাড়ালে camera drag (touch), click গুলো game button।
++
++- ছাড়া: `Esc` বা `Ctrl+Alt+P`; আবার capture: `Ctrl+Alt+P`। ছাড়া অবস্থায় mouse সাধারণ mouse (গেমের menu-তে click করা যায়)।
++- ডিফল্ট: Left 87,60; Right 94,34; Middle 72,40; camera শুরু 62,30। বদলাতে `androix input game map mouse-left X Y`।
++
++```bash
++androix input game look 62 30        # camera drag কোথা থেকে শুরু হবে
++androix input game sensitivity 150   # 10..500
++androix input game speed 80          # pointer lock করা app-এ mouse speed, 10..500
++androix input game mouse pointer     # camera touch বন্ধ, mouse সাধারণ mouse (ডিফল্ট touch)
++```
++- Camera finger zone-এর প্রান্তে পৌঁছালে তুলে আবার শুরুর জায়গায় বসে; mouse 300ms স্থির থাকলে ওঠে।
++- Capture অবস্থায় scroll wheel ও side button কিছু করে না। Alt+Tab কাজ না করলে আগে `Esc`।
++
 +## ব্যবহার (Phase 6: ইনপুট)
 +```bash
 +androix input                        # সেটিং ও hotkey
@@ -422,6 +455,30 @@ index 0000000..256d196
 +- `apt purge`: `/var/lib/waydroid` (images, profiles, overlay) মুছে যায়। `~/.local/share/waydroid` (Android user data) ও `~/AndroiX-backups` থাকে। Waydroid installed/config-files থাকলে বা কিছু mount থাকলে কিছুই মোছা হয় না।
 +- Desktop mode login-এ চালু করতে: `systemctl --user enable androix-desktop.service`
 +- `.deb` যে Python version-এ build হয়, সেই version ছাড়া install হবে না (bundled gbinder)।
++
++## Gaming input — Phase 3: Key Mapping Editor
++
++`androix manager` → **Gaming** ট্যাব:
++1. **Screenshot…** দিয়ে গেম window-এর screenshot (title bar ছাড়া) পেছনে বসান।
++2. Joystick, Camera ও button টেনে জায়গামতো রাখুন। Button যোগ/বাদ, action-এর নাম (যেমন Fire), joystick-এর key (লিখে Enter), radius ও sensitivity বদলানো যায়।
++3. **Save as…** দিয়ে profile বানান, package name দিন, **Apply** করুন। খেলার সময় `Ctrl+Alt+G`।
++
++```bash
++androix input game move up i                       # joystick-এর key (সর্বোচ্চ ২টি)
++androix input game profile save pubg com.example.game
++androix input game profile list | use NAME | rename OLD NEW | delete NAME
++androix input game profile export NAME file.json | import file.json
++```
++- Package দেওয়া profile `androix app launch PACKAGE` (desktop icon থেকেও, যদি সেটি এই command চালায়) করলে নিজে থেকে apply হয়। Android-এর ভেতর থেকে app খুললে বা window বদলালে হয় না।
++- যে game-এর profile নেই, সেটিতে আগের mapping থেকে যায়।
++- Profile বদলানোর সময় unsaved mapping থাকলে `previous-mapping` নামে রাখা হয়।
++- **Untested:** GTK editor আসল desktop-এ এবং mapping আসল Android গেমে চালানো হয়নি।
++
++## Gaming input — Phase 4: Multi-touch ও স্থিতিশীলতা
++- একসঙ্গে সর্বোচ্চ: camera + joystick + ৮টি button। বাড়তি চাপা button কোনো finger খালি হলে touch পায়।
++- X event এখন প্রতি loop-এর পরেও দেখা হয়, তাই key release XCB-র queue-তে আটকে থাকে না। Latency মাপা হয়নি।
++- Keyboard-only, mouse-only ও combined random stress test: `bridge/test/test-gamemap.c`।
++- হাতে করার test ও গেম compatibility: `docs/GAMING_TEST.md`। **আসল Android ও গেমে চালানো হয়নি।**
 diff --git a/Makefile b/Makefile
 index e28dc2d..73a0ce6 100644
 --- a/Makefile
@@ -552,10 +609,10 @@ index e28dc2d..73a0ce6 100644
 +	python3 -m unittest discover -s tests -v
 diff --git a/bridge/meson.build b/bridge/meson.build
 new file mode 100644
-index 0000000..3ee62e4
+index 0000000..fcdaa50
 --- /dev/null
 +++ b/bridge/meson.build
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,144 @@
 +# androix-bridge: the X11 display backend: a Wayland protocol server on a private socket that
 +# shows what Android draws in X11 windows (Phase 4: one window; Phase 5: optionally one per task).
 +# Build deps (Debian 13): scripts/install-deps-debian13.sh --bridge-dev
@@ -635,7 +692,7 @@ index 0000000..3ee62e4
 +winmap_lib = static_library('androix-winmap', ['src/winmap.c', 'src/png.c'],
 +  include_directories : bridge_inc, dependencies : [zlib])
 +
-+inputmap_lib = static_library('androix-inputmap', 'src/inputmap.c', include_directories : bridge_inc,
++inputmap_lib = static_library('androix-inputmap', ['src/inputmap.c', 'src/gamemap.c'], include_directories : bridge_inc,
 +  dependencies : xkb_deps)
 +
 +executable('androix-bridge',
@@ -696,6 +753,10 @@ index 0000000..3ee62e4
 +test_inputmap = executable('test-inputmap', 'test/test-inputmap.c',
 +  include_directories : bridge_inc, link_with : inputmap_lib, dependencies : xkb_deps)
 +test('inputmap', test_inputmap)
++
++# Gaming input: keys -> virtual touches (pure code)
++test('gamemap', executable('test-gamemap', ['test/test-gamemap.c', 'src/gamemap.c'], include_directories : bridge_inc,
++  dependencies : meson.get_compiler('c').find_library('m', required : false)))
 diff --git a/bridge/meson_options.txt b/bridge/meson_options.txt
 new file mode 100644
 index 0000000..809762e
@@ -2798,6 +2859,420 @@ index 0000000..a77ca38
 +size_t drop_parse_uri_list(const char *data, size_t len, const char *hostname, char **paths, size_t max);
 +
 +#endif
+diff --git a/bridge/src/gamemap.c b/bridge/src/gamemap.c
+new file mode 100644
+index 0000000..3db08d0
+--- /dev/null
++++ b/bridge/src/gamemap.c
+@@ -0,0 +1,333 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "gamemap.h"
++
++#include <linux/input-event-codes.h>
++#include <stdio.h>
++#include <string.h>
++#include <strings.h>
++
++/* keep the names in step with GAME_KEYS in tools/helpers/inputcfg.py */
++static const struct { const char *name; uint16_t code, code2; } keys[] = {
++	{ "a", KEY_A, 0 }, { "b", KEY_B, 0 }, { "c", KEY_C, 0 }, { "d", KEY_D, 0 }, { "e", KEY_E, 0 },
++	{ "f", KEY_F, 0 }, { "g", KEY_G, 0 }, { "h", KEY_H, 0 }, { "i", KEY_I, 0 }, { "j", KEY_J, 0 },
++	{ "k", KEY_K, 0 }, { "l", KEY_L, 0 }, { "m", KEY_M, 0 }, { "n", KEY_N, 0 }, { "o", KEY_O, 0 },
++	{ "p", KEY_P, 0 }, { "q", KEY_Q, 0 }, { "r", KEY_R, 0 }, { "s", KEY_S, 0 }, { "t", KEY_T, 0 },
++	{ "u", KEY_U, 0 }, { "v", KEY_V, 0 }, { "w", KEY_W, 0 }, { "x", KEY_X, 0 }, { "y", KEY_Y, 0 },
++	{ "z", KEY_Z, 0 },
++	{ "0", KEY_0, 0 }, { "1", KEY_1, 0 }, { "2", KEY_2, 0 }, { "3", KEY_3, 0 }, { "4", KEY_4, 0 },
++	{ "5", KEY_5, 0 }, { "6", KEY_6, 0 }, { "7", KEY_7, 0 }, { "8", KEY_8, 0 }, { "9", KEY_9, 0 },
++	{ "space", KEY_SPACE, 0 }, { "enter", KEY_ENTER, KEY_KPENTER }, { "tab", KEY_TAB, 0 },
++	{ "backspace", KEY_BACKSPACE, 0 },
++	{ "shift", KEY_LEFTSHIFT, KEY_RIGHTSHIFT }, { "ctrl", KEY_LEFTCTRL, KEY_RIGHTCTRL },
++	{ "up", KEY_UP, 0 }, { "down", KEY_DOWN, 0 }, { "left", KEY_LEFT, 0 }, { "right", KEY_RIGHT, 0 },
++	{ "mouse-left", BTN_LEFT, 0 }, { "mouse-right", BTN_RIGHT, 0 }, { "mouse-middle", BTN_MIDDLE, 0 },
++};
++
++/* joystick directions, the order of game_cfg.move */
++static const char *const dirs[4] = { "up", "left", "down", "right" };
++
++static int find_bind(const struct game_cfg *c, uint32_t code)
++{
++	int i;
++
++	for (i = 0; i < c->nbinds; i++)
++		if (c->bind[i].code == code || (c->bind[i].code2 && c->bind[i].code2 == code))
++			return i;
++	return -1;
++}
++
++static bool pct(float v) { return v >= 0.0f && v <= 100.0f; }     /* false for NaN */
++
++int game_cfg_set_joystick(struct game_cfg *c, const char *value)
++{
++	float x, y, r;
++	char tail;
++
++	if (!value || sscanf(value, "%f,%f,%f%c", &x, &y, &r, &tail) != 3 || !pct(x) || !pct(y) || !pct(r) || r < 1.0f)
++		return -1;
++	c->joy_x = x / 100.0f;
++	c->joy_y = y / 100.0f;
++	c->joy_r = r / 100.0f;
++	return 0;
++}
++
++int game_cfg_set_key(struct game_cfg *c, const char *value)
++{
++	const char *eq = value ? strchr(value, '=') : NULL;
++	size_t i, n;
++	float x, y;
++	char tail;
++	int b;
++
++	if (!eq)
++		return -1;
++	n = (size_t)(eq - value);
++	for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
++		if (strlen(keys[i].name) == n && !strncasecmp(keys[i].name, value, n))
++			break;
++	if (i == sizeof(keys) / sizeof(keys[0]))
++		return -1;
++	b = find_bind(c, keys[i].code);
++	if (!strcmp(eq + 1, "none")) {
++		if (b >= 0)
++			c->bind[b] = c->bind[--c->nbinds];
++		return 0;
++	}
++	if (sscanf(eq + 1, "%f,%f%c", &x, &y, &tail) != 2 || !pct(x) || !pct(y))
++		return -1;
++	if (b < 0) {
++		if (c->nbinds == GAME_MAX_BINDS)
++			return -1;
++		b = c->nbinds++;
++	}
++	c->bind[b] = (struct game_bind){ keys[i].code, keys[i].code2, x / 100.0f, y / 100.0f };
++	return 0;
++}
++
++static int key_index(const char *name, size_t n)
++{
++	size_t i;
++
++	for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
++		if (strlen(keys[i].name) == n && !strncasecmp(keys[i].name, name, n))
++			return (int)i;
++	return -1;
++}
++
++int game_cfg_set_move(struct game_cfg *c, const char *value)
++{
++	const char *p = value ? strchr(value, '=') : NULL;
++	uint16_t code[2] = { 0, 0 };
++	int d, i, count = 0;
++
++	if (!p)
++		return -1;
++	for (d = 0; d < 4; d++)
++		if (strlen(dirs[d]) == (size_t)(p - value) && !strncmp(dirs[d], value, (size_t)(p - value)))
++			break;
++	if (d == 4)
++		return -1;
++	if (strcmp(++p, "none")) {
++		for (;;) {
++			size_t n = strcspn(p, ",");
++
++			i = key_index(p, n);
++			if (i < 0 || count == 2 || keys[i].code >= BTN_LEFT)
++				return -1;
++			code[count++] = keys[i].code;
++			if (!p[n])
++				break;
++			p += n + 1;
++		}
++	}
++	c->move[d][0] = code[0];
++	c->move[d][1] = code[1];
++	return 0;
++}
++
++int game_cfg_set_mouse(struct game_cfg *c, const char *name, const char *value)
++{
++	float x, y;
++	char tail;
++
++	if (!name || !value)
++		return -1;
++	if (!strcmp(name, "mouse")) {
++		if (strcmp(value, "touch") && strcmp(value, "pointer"))
++			return -1;
++		c->mouse_pointer = value[0] == 'p';
++		return 0;
++	}
++	if (!strcmp(name, "look")) {
++		if (sscanf(value, "%f,%f%c", &x, &y, &tail) != 2 || !pct(x) || !pct(y))
++			return -1;
++		c->look_x = x / 100.0f;
++		c->look_y = y / 100.0f;
++		return 0;
++	}
++	if (sscanf(value, "%f%c", &x, &tail) != 1 || !(x >= 10.0f && x <= 500.0f))
++		return -1;
++	if (!strcmp(name, "sensitivity"))
++		c->sensitivity = x / 100.0f;
++	else if (!strcmp(name, "pointer-speed"))
++		c->pointer_speed = x / 100.0f;
++	else
++		return -1;
++	return 0;
++}
++
++void game_cfg_defaults(struct game_cfg *c)
++{
++	/* keep in step with GAME_DEFAULT_KEYS in tools/helpers/inputcfg.py */
++	static const char *const def[] = { "space=88,72", "shift=76,86", "ctrl=90,89", "enter=93,50",
++	                                   "e=77,58", "r=82,42", "f=69,72", "q=66,56",
++	                                   "mouse-left=87,60", "mouse-right=94,34", "mouse-middle=72,40" };
++	size_t i;
++
++	memset(c, 0, sizeof(*c));
++	game_cfg_set_joystick(c, "18,72,14");
++	game_cfg_set_mouse(c, "look", "62,30");
++	game_cfg_set_mouse(c, "sensitivity", "100");
++	game_cfg_set_mouse(c, "pointer-speed", "100");
++	for (i = 0; i < sizeof(def) / sizeof(def[0]); i++)
++		game_cfg_set_key(c, def[i]);
++	game_cfg_set_move(c, "up=w,up");
++	game_cfg_set_move(c, "left=a,left");
++	game_cfg_set_move(c, "down=s,down");
++	game_cfg_set_move(c, "right=d,right");
++}
++
++static void button_update(struct game_state *s, const struct game_bind *b, game_emit_fn emit, void *data)
++{
++	bool want = s->held[b->code] || (b->code2 && s->held[b->code2]);
++	int id, mine = -1, spare = -1;
++
++	for (id = GAME_FIRST_BUTTON_ID; id < GAME_FINGERS; id++) {
++		if (s->finger[id] == b->code)
++			mine = id;
++		else if (!s->finger[id] && spare < 0)
++			spare = id;
++	}
++	if (want && mine < 0 && spare >= 0) {
++		s->finger[spare] = b->code;
++		emit(data, spare, GAME_DOWN, b->x, b->y);
++	} else if (!want && mine >= 0) {
++		s->finger[mine] = 0;
++		emit(data, mine, GAME_UP, b->x, b->y);
++	}
++}
++
++static void joystick_update(struct game_state *s, const struct game_cfg *c, double aspect,
++                            game_emit_fn emit, void *data)
++{
++	bool dir[4] = { false, false, false, false }, any = false;
++	double dx, dy, len, x, y;
++	int i, k;
++
++	for (i = 0; i < 4; i++)
++		for (k = 0; k < 2; k++)
++			if (c->move[i][k] && s->held[c->move[i][k]] && find_bind(c, c->move[i][k]) < 0)
++				dir[i] = any = true;
++	if (!any) {
++		if (s->joy_down) {
++			s->joy_down = false;
++			emit(data, GAME_JOY_ID, GAME_UP, s->joy_x, s->joy_y);
++		}
++		return;
++	}
++	if (!s->joy_down) {                /* games take the first contact as the stick's origin */
++		s->joy_down = true;
++		s->joy_x = c->joy_x;
++		s->joy_y = c->joy_y;
++		emit(data, GAME_JOY_ID, GAME_DOWN, s->joy_x, s->joy_y);
++	}
++	dx = (double)dir[3] - (double)dir[1];
++	dy = (double)dir[2] - (double)dir[0];
++	len = (dx != 0.0 && dy != 0.0) ? 0.70710678 : 1.0;      /* diagonals stay on the circle */
++	x = c->joy_x + dx * len * c->joy_r * aspect;
++	y = c->joy_y + dy * len * c->joy_r;
++	x = x < 0.0 ? 0.0 : x > 1.0 ? 1.0 : x;
++	y = y < 0.0 ? 0.0 : y > 1.0 ? 1.0 : y;
++	if (x != s->joy_x || y != s->joy_y) {
++		s->joy_x = x;
++		s->joy_y = y;
++		emit(data, GAME_JOY_ID, GAME_MOTION, x, y);
++	}
++}
++
++bool game_key(struct game_state *s, const struct game_cfg *c, uint32_t code, bool press, double aspect,
++              game_emit_fn emit, void *data)
++{
++	int b, i;
++	bool moves = false;
++
++	if (!code || code >= GAME_KEY_LIMIT)
++		return false;
++	b = find_bind(c, code);
++	for (i = 0; i < 4; i++)
++		if (c->move[i][0] == code || c->move[i][1] == code)
++			moves = true;
++	if (b < 0 && !moves)
++		return false;
++	if (press) {
++		if (s->held[code])
++			return true;               /* autorepeat */
++	} else if (!s->held[code]) {
++		return false;                      /* pressed before this layer was on: Android has the key */
++	}
++	s->held[code] = press;
++	if (b >= 0) {
++		button_update(s, &c->bind[b], emit, data);
++		if (!press)         /* a finger is free: a held button that found none gets it */
++			for (i = 0; i < c->nbinds; i++)
++				button_update(s, &c->bind[i], emit, data);
++	} else {
++		joystick_update(s, c, aspect, emit, data);
++	}
++	return true;
++}
++
++/* how far the camera finger may travel from its start before it is lifted and put back */
++#define LOOK_RANGE_X 0.18
++#define LOOK_RANGE_Y 0.25
++
++static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
++
++void game_look_end(struct game_state *s, game_emit_fn emit, void *data)
++{
++	if (!s->look_down)
++		return;
++	s->look_down = false;
++	emit(data, GAME_LOOK_ID, GAME_UP, s->look_x, s->look_y);
++}
++
++void game_look(struct game_state *s, const struct game_cfg *c, double dx, double dy, game_emit_fn emit, void *data)
++{
++	const double ax = clampd(c->look_x, 0.1, 0.9), ay = clampd(c->look_y, 0.1, 0.9);
++	const double lx = clampd(ax - LOOK_RANGE_X, 0.01, 0.99), hx = clampd(ax + LOOK_RANGE_X, 0.01, 0.99);
++	const double ly = clampd(ay - LOOK_RANGE_Y, 0.01, 0.99), hy = clampd(ay + LOOK_RANGE_Y, 0.01, 0.99);
++	int n;
++
++	dx *= c->sensitivity;
++	dy *= c->sensitivity;
++	/* a long flick is several strokes, so none of it is lost */
++	for (n = 0; n < 8 && (dx != 0.0 || dy != 0.0); n++) {
++		double t = 1.0, x, y;
++
++		if (!s->look_down) {
++			s->look_down = true;
++			s->look_x = ax;
++			s->look_y = ay;
++			emit(data, GAME_LOOK_ID, GAME_DOWN, ax, ay);
++		}
++		if (dx > 0.0 && (hx - s->look_x) / dx < t) t = (hx - s->look_x) / dx;
++		if (dx < 0.0 && (lx - s->look_x) / dx < t) t = (lx - s->look_x) / dx;
++		if (dy > 0.0 && (hy - s->look_y) / dy < t) t = (hy - s->look_y) / dy;
++		if (dy < 0.0 && (ly - s->look_y) / dy < t) t = (ly - s->look_y) / dy;
++		if (t < 0.0) t = 0.0;
++		x = s->look_x + dx * t;
++		y = s->look_y + dy * t;
++		if (x != s->look_x || y != s->look_y) {
++			s->look_x = x;
++			s->look_y = y;
++			emit(data, GAME_LOOK_ID, GAME_MOTION, x, y);
++		}
++		dx -= dx * t;
++		dy -= dy * t;
++		if (t < 1.0)
++			game_look_end(s, emit, data);
++	}
++}
++
++void game_release_all(struct game_state *s, game_emit_fn emit, void *data)
++{
++	int id;
++
++	game_look_end(s, emit, data);
++	if (s->joy_down)
++		emit(data, GAME_JOY_ID, GAME_UP, s->joy_x, s->joy_y);
++	for (id = GAME_FIRST_BUTTON_ID; id < GAME_FINGERS; id++)
++		if (s->finger[id])
++			emit(data, id, GAME_UP, 0.0, 0.0);
++	memset(s, 0, sizeof(*s));
++}
+diff --git a/bridge/src/gamemap.h b/bridge/src/gamemap.h
+new file mode 100644
+index 0000000..c314620
+--- /dev/null
++++ b/bridge/src/gamemap.h
+@@ -0,0 +1,69 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Gaming input: keys and mouse -> virtual touches (WASD / arrow joystick, buttons, camera drag).
++ * Pure code (no X11, no Wayland), unit tested by test/test-gamemap.c.
++ * Positions are fractions of the window (0..1), the joystick radius a fraction of its height.
++ */
++#ifndef ANDROIX_GAMEMAP_H
++#define ANDROIX_GAMEMAP_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#define GAME_MAX_BINDS 64         /* at least every name of the key table */
++#define GAME_KEY_LIMIT 0x120      /* evdev keys and BTN_LEFT/RIGHT/MIDDLE */
++#define GAME_LOOK_ID 0            /* free while the pointer is captured: no mouse finger then */
++#define GAME_JOY_ID 1             /* touch id 0 is the mouse finger (pointer mode "touch") */
++#define GAME_FIRST_BUTTON_ID 2
++#define GAME_FINGERS 10           /* Android side: ids 0..9 */
++
++struct game_bind { uint16_t code, code2; float x, y; };   /* code2: the other Shift/Ctrl, or 0 */
++
++struct game_cfg {
++	float joy_x, joy_y, joy_r;
++	float look_x, look_y;                     /* where the camera drag starts */
++	float sensitivity;                        /* camera finger travel / mouse travel */
++	float pointer_speed;                      /* relative motion for apps that lock the pointer */
++	bool mouse_pointer;                       /* true: the mouse stays an Android mouse */
++	uint16_t move[4][2];                      /* joystick keys: up, left, down, right; 0 = none */
++	int nbinds;
++	struct game_bind bind[GAME_MAX_BINDS];
++};
++
++enum game_phase { GAME_DOWN, GAME_MOTION, GAME_UP };
++typedef void (*game_emit_fn)(void *data, int id, enum game_phase phase, double x, double y);
++
++struct game_state {
++	uint8_t held[GAME_KEY_LIMIT];             /* evdev codes this layer has taken */
++	uint16_t finger[GAME_FINGERS];            /* buttons: key code of the bind, 0 = free */
++	bool joy_down;
++	double joy_x, joy_y;
++	bool look_down;
++	double look_x, look_y;
++};
++
++void game_cfg_defaults(struct game_cfg *c);
++/* "X,Y,RADIUS" in percent. 0 = ok, -1 = rejected (unchanged). */
++int game_cfg_set_joystick(struct game_cfg *c, const char *value);
++/* "NAME=X,Y" (percent) or "NAME=none". 0 = ok, -1 = rejected (unchanged). */
++int game_cfg_set_key(struct game_cfg *c, const char *value);
++
++/* "DIR=NAME[,NAME]" or "DIR=none", DIR: up|left|down|right. 0 = ok, -1 = rejected (unchanged). */
++int game_cfg_set_move(struct game_cfg *c, const char *value);
++
++/* name: "look" (X,Y percent), "sensitivity" or "pointer-speed" (10..500 percent), "mouse" (touch|pointer).
++ * 0 = ok, -1 = rejected (unchanged). */
++int game_cfg_set_mouse(struct game_cfg *c, const char *name, const char *value);
++
++/* Mouse moved by (dx, dy), fractions of the window width / height: drags the camera finger. */
++void game_look(struct game_state *s, const struct game_cfg *c, double dx, double dy, game_emit_fn emit, void *data);
++void game_look_end(struct game_state *s, game_emit_fn emit, void *data);
++
++/* aspect = window height / width. true: the key belongs to the game layer and must not reach Android as a key. */
++bool game_key(struct game_state *s, const struct game_cfg *c, uint32_t code, bool press, double aspect,
++              game_emit_fn emit, void *data);
++/* lifts every virtual finger and forgets every key */
++void game_release_all(struct game_state *s, game_emit_fn emit, void *data);
++
++#endif
 diff --git a/bridge/src/ime.c b/bridge/src/ime.c
 new file mode 100644
 index 0000000..f5fa21f
@@ -3082,10 +3557,10 @@ index 0000000..88ea2a9
 +#endif
 diff --git a/bridge/src/input.c b/bridge/src/input.c
 new file mode 100644
-index 0000000..9a7cf41
+index 0000000..3799087
 --- /dev/null
 +++ b/bridge/src/input.c
-@@ -0,0 +1,1766 @@
+@@ -0,0 +1,1971 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 + *
 + * Phase 6: input. X11 events of the bridge's windows become the Wayland input of Android.
@@ -3183,6 +3658,14 @@ index 0000000..9a7cf41
 +	uint32_t buttons;                         /* bit n: X button n was delivered as pressed */
 +	bool touch_down;
 +
++	/* game mode: mapped keys are virtual fingers (gamemap.c), never keys */
++	bool game_on;
++	struct game_state game;
++	struct xwin *game_win;
++	struct wl_resource *game_surface[GAME_FINGERS];
++	bool look;                                /* the capture drags the camera (game mode) */
++	struct wl_event_source *look_timer;       /* lifts the camera finger when the mouse rests */
++
 +	bool captured, capture_released, warp_pending, cap_fresh;
 +	struct xwin *cap_win;
 +	int cap_cx, cap_cy, cap_x, cap_y;
@@ -3215,8 +3698,16 @@ index 0000000..9a7cf41
 +static void pump(struct input *in);
 +static void capture_update(struct input *in);
 +static void kbd_sync(struct input *in);
++static void game_release(struct input *in);
++static void game_set(struct input *in, bool on);
++static void game_send(void *data, int id, enum game_phase phase, double fx, double fy);
++static void release_buttons(struct input *in);
++static void pointer_leave(struct input *in);
++static int look_timer_cb(void *data);
 +
 +static uint32_t next_serial(struct input *in) { return wl_display_next_serial(in->display); }
++
++#define LOOK_IDLE_MS 300
 +
 +#define for_client_res(r, list, surface) \
 +	wl_resource_for_each(r, list) \
@@ -3748,6 +4239,7 @@ index 0000000..9a7cf41
 +
 +	if (s == in->kbd_surface)
 +		return;
++	game_release(in);
 +	queue_clear(in);              /* typing meant for one app must not end up in another */
 +	if (in->kbd_surface) {
 +		release_keys(in);
@@ -3793,6 +4285,11 @@ index 0000000..9a7cf41
 +	return false;
 +}
 +
++static bool look_wanted(const struct input *in)
++{
++	return in->game_on && !in->cfg.game.mouse_pointer;
++}
++
 +static bool run_hotkey(struct input *in, int action)
 +{
 +	switch (action) {
@@ -3806,15 +4303,35 @@ index 0000000..9a7cf41
 +		x11_window_set_fullscreen(in->focus, !in->focus->fullscreen);
 +		break;
 +	case HK_RELEASE:
-+		if (!has_lock(in, surface_of(in, in->focus, NULL)))
++		if (!look_wanted(in) && !has_lock(in, surface_of(in, in->focus, NULL)))
 +			return false;           /* nothing captured: the key belongs to the app */
-+		in->capture_released = !in->capture_released;
++		in->capture_released = in->captured;
 +		capture_update(in);
++		break;
++	case HK_GAME:
++		game_set(in, !in->game_on);
 +		break;
 +	default:
 +		return false;
 +	}
 +	return true;
++}
++
++/* true: the key was turned into touch input */
++static bool game_take(struct input *in, const xcb_key_press_event_t *e, bool press)
++{
++	struct xwin *w = in->focus;
++	uint32_t code;
++
++	if (!in->game_on || e->detail <= 8 || !w || w->width <= 0 || w->height <= 0)
++		return false;
++	code = e->detail - 8u;
++	/* Alt/Super combinations are shortcuts; a key Android already holds as a key stays one */
++	if (press && code < GAME_KEY_LIMIT && !in->game.held[code] &&
++	    ((e->state & (HK_ALT | HK_SUPER)) || in->down[code]))
++		return false;
++	in->game_win = w;
++	return game_key(&in->game, &in->cfg.game, code, press, (double)w->height / w->width, game_send, in);
 +}
 +
 +/* a key press or release that no hotkey and no input method has taken */
@@ -3865,6 +4382,15 @@ index 0000000..9a7cf41
 +		in->swallow[e->detail] = 0;
 +		return;
 +	}
++	/* game mode: Escape gives the mouse back; the app does not see that press */
++	if (press && in->game_on && in->captured && e->detail == KEY_ESC + 8) {
++		in->capture_released = true;
++		capture_update(in);
++		in->swallow[e->detail] = 1;
++		return;
++	}
++	if (game_take(in, e, press))
++		return;
 +	if (in->cfg.kbd == KBD_AUTO && ime_key(in->ime, e))
 +		return;                       /* comes back through ime_forward / ime_commit */
 +	plain_key(in, e);
@@ -4035,6 +4561,83 @@ index 0000000..9a7cf41
 +	return true;
 +}
 +
++/* ---- virtual touches (game mode) -------------------------------------------------------- */
++/* Like locate(), for a finger that is not the mouse: a finger that is down stays on its surface. */
++static struct wl_resource *game_locate(struct input *in, struct xwin *w, double fx, double fy,
++                                       struct wl_resource *held, wl_fixed_t *lx, wl_fixed_t *ly)
++{
++	int scale = 1, ox, oy, x = (int)(fx * w->width), y = (int)(fy * w->height);
++	struct wl_resource *s = surface_of(in, w, &scale);
++	double gx, gy, zoom;
++
++	if (!s)
++		return NULL;
++	if (!in->host.to_display || !in->host.to_display(in->host.data, w, x, y, &gx, &gy, &zoom)) {
++		*lx = coord(x, w->width, scale);
++		*ly = coord(y, w->height, scale);
++		return held ? held : s;
++	}
++	s = held ? held : in->host.layer_at(in->host.data, w, gx, gy);
++	if (!s)
++		return NULL;
++	in->host.origin(in->host.data, s, &ox, &oy);
++	*lx = wl_fixed_from_double(gx > ox ? gx - ox : 0);
++	*ly = wl_fixed_from_double(gy > oy ? gy - oy : 0);
++	return s;
++}
++
++static void game_send(void *data, int id, enum game_phase phase, double fx, double fy)
++{
++	struct input *in = data;
++	struct wl_resource *s = in->game_surface[id], *r;
++	wl_fixed_t lx = 0, ly = 0;
++
++	if (phase == GAME_DOWN)
++		s = in->game_surface[id] = game_locate(in, in->game_win, fx, fy, NULL, &lx, &ly);
++	else if (phase == GAME_MOTION && s && !game_locate(in, in->game_win, fx, fy, s, &lx, &ly))
++		return;
++	if (!s)
++		return;
++	for_client_res(r, &in->touches, s) {
++		if (phase == GAME_DOWN)
++			wl_touch_send_down(r, next_serial(in), now_ms(), s, id, lx, ly);
++		else if (phase == GAME_MOTION)
++			wl_touch_send_motion(r, now_ms(), id, lx, ly);
++		else
++			wl_touch_send_up(r, next_serial(in), now_ms(), id);
++		wl_touch_send_frame(r);
++	}
++	if (phase == GAME_UP)
++		in->game_surface[id] = NULL;
++}
++
++static int look_timer_cb(void *data)
++{
++	struct input *in = data;
++
++	game_look_end(&in->game, game_send, in);
++	return 0;
++}
++
++static void game_release(struct input *in)
++{
++	game_release_all(&in->game, game_send, in);
++}
++
++static void game_set(struct input *in, bool on)
++{
++	if (on == in->game_on)
++		return;
++	if (on)
++		release_keys(in);         /* nothing stays down as a key while its release becomes a touch */
++	else
++		game_release(in);
++	in->game_on = on;
++	LOGI("game mode %s", on ? "on" : "off");
++	in->capture_released = false;
++	capture_update(in);
++}
++
 +static void touch_send(struct input *in, int phase /* 0 down, 1 motion, 2 up */, struct xwin *w, int x, int y,
 +                       int rx, int ry)
 +{
@@ -4115,8 +4718,19 @@ index 0000000..9a7cf41
 +	xcb_ungrab_pointer(in->x->conn, XCB_CURRENT_TIME);
 +	in->captured = false;
 +	in->warp_pending = false;
-+	wl_resource_for_each(r, &in->locks)
-+		zwp_locked_pointer_v1_send_unlocked(r);
++	if (in->look) {
++		static const uint32_t mouse[] = { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE };
++		unsigned int i;
++
++		/* the mouse lets go; keys that are held (walking) stay */
++		for (i = 0; i < sizeof(mouse) / sizeof(mouse[0]); i++)
++			game_key(&in->game, &in->cfg.game, mouse[i], false, 1.0, game_send, in);
++		game_look_end(&in->game, game_send, in);
++		in->look = false;
++	} else {
++		wl_resource_for_each(r, &in->locks)
++			zwp_locked_pointer_v1_send_unlocked(r);
++	}
 +	in->cap_win = NULL;
 +	LOGI("pointer capture ended");
 +}
@@ -4124,10 +4738,11 @@ index 0000000..9a7cf41
 +static void capture_update(struct input *in)
 +{
 +	struct wl_resource *s = surface_of(in, in->focus, NULL), *r;
-+	bool want = in->focus && !in->capture_released && has_lock(in, s);
++	bool look = look_wanted(in) && s;
++	bool want = in->focus && !in->capture_released && (look || has_lock(in, s));
 +	xcb_grab_pointer_reply_t *g;
 +
-+	if (in->captured && (!want || in->cap_win != in->focus))
++	if (in->captured && (!want || in->cap_win != in->focus || in->look != look))
 +		capture_end(in);
 +	if (!want || in->captured)
 +		return;
@@ -4149,6 +4764,15 @@ index 0000000..9a7cf41
 +	in->cap_cy = in->focus->height / 2;
 +	in->cap_x = in->cap_cx;
 +	in->cap_y = in->cap_cy;
++	in->look = look;
++	if (look) {
++		release_buttons(in);
++		pointer_leave(in);              /* no Android mouse cursor in the game */
++		in->game_win = in->focus;
++		warp_center(in);
++		LOGI("pointer captured for the camera (Escape or the release-pointer hotkey frees it)");
++		return;
++	}
 +	pointer_at(in, in->focus, in->cap_cx, in->cap_cy, 0, 0, true);
 +	warp_center(in);
 +	wl_resource_for_each(r, &in->locks)
@@ -4178,10 +4802,20 @@ index 0000000..9a7cf41
 +	in->cap_y = e->event_y;
 +	if ((!dx && !dy) || !s)
 +		return;
-+	for_client_res(r, &in->relptrs, s)
-+		zwp_relative_pointer_v1_send_relative_motion(r, (uint32_t)(us >> 32), (uint32_t)us, wl_fixed_from_int(dx),
-+		                                             wl_fixed_from_int(dy), wl_fixed_from_int(dx),
-+		                                             wl_fixed_from_int(dy));
++	if (in->look) {
++		if (in->cap_win->width > 0 && in->cap_win->height > 0) {
++			in->game_win = in->cap_win;
++			game_look(&in->game, &in->cfg.game, (double)dx / in->cap_win->width, (double)dy / in->cap_win->height,
++			          game_send, in);
++			wl_event_source_timer_update(in->look_timer, LOOK_IDLE_MS);
++		}
++	} else {
++		wl_fixed_t fx = wl_fixed_from_double(dx * (double)in->cfg.game.pointer_speed);
++		wl_fixed_t fy = wl_fixed_from_double(dy * (double)in->cfg.game.pointer_speed);
++
++		for_client_res(r, &in->relptrs, s)
++			zwp_relative_pointer_v1_send_relative_motion(r, (uint32_t)(us >> 32), (uint32_t)us, fx, fy, fx, fy);
++	}
 +	if (!in->warp_pending)
 +		warp_center(in);
 +}
@@ -4205,7 +4839,22 @@ index 0000000..9a7cf41
 +
 +	if (!w)
 +		return;
-+	if (press && !in->captured && w == in->focus && has_lock(in, surface_of(in, w, NULL))) {
++	if (in->captured && in->look) {           /* camera capture: the buttons are game actions */
++		uint32_t code = e->detail == 1 ? BTN_LEFT : e->detail == 2 ? BTN_MIDDLE : e->detail == 3 ? BTN_RIGHT : 0;
++
++		in->game_win = in->cap_win;
++		if (code && in->cap_win->width > 0)
++			game_key(&in->game, &in->cfg.game, code, press, (double)in->cap_win->height / in->cap_win->width,
++			         game_send, in);
++		return;
++	}
++	/* a grab that failed (title bar click) is retried; after Escape a click is an ordinary click */
++	if (press && !in->captured && w == in->focus && look_wanted(in) && !in->capture_released) {
++		capture_update(in);
++		if (in->captured)
++			return;
++	}
++	if (press && !in->captured && w == in->focus && !look_wanted(in) && has_lock(in, surface_of(in, w, NULL))) {
 +		in->capture_released = false;
 +		capture_update(in);
 +		if (in->captured)
@@ -4327,6 +4976,7 @@ index 0000000..9a7cf41
 +			return false;
 +		if (e->mode == XCB_NOTIFY_MODE_GRAB) {
 +			release_keys(in);        /* a window manager shortcut: nothing may stay stuck */
++			game_release(in);
 +			release_buttons(in);
 +		} else if (e->mode != XCB_NOTIFY_MODE_UNGRAB) {
 +			if (type == XCB_FOCUS_IN) {
@@ -4336,6 +4986,7 @@ index 0000000..9a7cf41
 +			} else if (in->focus == w) {
 +				in->focus = NULL;
 +				release_buttons(in);
++				game_release(in);
 +				ime_focus(in->ime, XCB_NONE);
 +			}
 +			memset(in->swallow, 0, sizeof(in->swallow));
@@ -4580,12 +5231,21 @@ index 0000000..9a7cf41
 +		if (val)
 +			*val++ = '\0';
 +		release_buttons(in);
-+		if (input_cfg_set(&in->cfg, arg, val, err, sizeof(err)) != 0) {
++		game_release(in);
++		if (!strcmp(arg, "game") && val) {
++			if (!strcmp(val, "on") || !strcmp(val, "off"))
++				game_set(in, val[1] == 'n');
++			else if (!strcmp(val, "toggle"))
++				game_set(in, !in->game_on);
++			else
++				LOGW("control: game (on|off|toggle)");
++		} else if (input_cfg_set(&in->cfg, arg, val, err, sizeof(err)) != 0) {
 +			LOGW("control: %s", err);
 +		} else {
 +			LOGI("input setting %s = %s", arg, val);
 +			clipsync_set_mode(in->clip, in->cfg.clip);
 +		}
++		capture_update(in);
 +	} else if ((!strcmp(cmd, "key") || !strcmp(cmd, "type")) && arg) {
 +		in->remote = true;
 +		kbd_sync(in);
@@ -4683,7 +5343,8 @@ index 0000000..9a7cf41
 +	wl_list_init(&in->queue);
 +	in->timer = wl_event_loop_add_timer(wl_display_get_event_loop(d), timer_cb, in);
 +	in->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-+	if (!in->timer || !in->xkb)
++	in->look_timer = wl_event_loop_add_timer(wl_display_get_event_loop(d), look_timer_cb, in);
++	if (!in->timer || !in->look_timer || !in->xkb)
 +		goto fail;
 +	if (xkb_x11_setup_xkb_extension(c, XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSION,
 +	                                XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS, &major, &minor, &xkb_event, NULL)) {
@@ -4772,6 +5433,8 @@ index 0000000..9a7cf41
 +		wl_event_source_remove(in->ctl_src);
 +	if (in->timer)
 +		wl_event_source_remove(in->timer);
++	if (in->look_timer)
++		wl_event_source_remove(in->look_timer);
 +	if (in->ctl_fd >= 0) {
 +		close(in->ctl_fd);
 +		unlink(in->ctl_path);
@@ -4793,6 +5456,18 @@ index 0000000..9a7cf41
 +
 +	if (!in || !s)
 +		return;
++	{
++		bool used = in->kbd_surface == s;
++		int i;
++
++		for (i = 0; i < GAME_FINGERS; i++)
++			if (in->game_surface[i] == s) {
++				in->game_surface[i] = NULL;      /* nothing is sent to a dead surface */
++				used = true;
++			}
++		if (used)
++			game_release(in);
++	}
 +	if (in->kbd_surface == s) {
 +		in->kbd_surface = NULL;
 +		queue_clear(in);
@@ -4820,6 +5495,10 @@ index 0000000..9a7cf41
 +{
 +	if (!in || !w)
 +		return;
++	if (in->game_win == w) {
++		game_release(in);
++		in->game_win = NULL;
++	}
 +	if (in->cap_win == w)
 +		capture_end(in);
 +	if (in->focus == w)
@@ -4847,10 +5526,11 @@ index 0000000..9a7cf41
 +	clipsync_counts(in->clip, &to_android, &to_host);
 +	fprintf(f, "{\"keyboard\": \"%s\", \"pointer\": \"%s\", \"ime\": %s, \"captured\": %s, \"keys\": %lu, "
 +	           "\"buttons\": %lu, \"texts\": %lu, \"texts_failed\": %lu, \"clipboard\": \"%s\", "
-+	           "\"clip_to_android\": %lu, \"clip_to_host\": %lu}",
++	           "\"clip_to_android\": %lu, \"clip_to_host\": %lu, \"game\": %s}",
 +	        in->cfg.kbd == KBD_RAW ? "raw" : "auto", in->cfg.ptr == PTR_TOUCH ? "touch" : "mouse",
 +	        ime_ready(in->ime) ? "true" : "false", in->captured ? "true" : "false", in->n_keys, in->n_buttons,
-+	        in->n_texts, in->n_text_failed, clip_names[in->cfg.clip], to_android, to_host);
++	        in->n_texts, in->n_text_failed, clip_names[in->cfg.clip], to_android, to_host,
++	        in->game_on ? "true" : "false");
 +}
 diff --git a/bridge/src/input.h b/bridge/src/input.h
 new file mode 100644
@@ -4891,10 +5571,10 @@ index 0000000..0be25f0
 +#endif
 diff --git a/bridge/src/inputmap.c b/bridge/src/inputmap.c
 new file mode 100644
-index 0000000..016b0eb
+index 0000000..6474277
 --- /dev/null
 +++ b/bridge/src/inputmap.c
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,258 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +#include "inputmap.h"
 +
@@ -4904,14 +5584,15 @@ index 0000000..016b0eb
 +#include <strings.h>
 +#include <xkbcommon/xkbcommon.h>
 +
-+static const char *const hk_names[HK_COUNT] = { "back", "home", "recents", "menu", "fullscreen", "release-pointer" };
++static const char *const hk_names[HK_COUNT] = { "back", "home", "recents", "menu", "fullscreen", "release-pointer", "game-mode" };
 +
 +void input_cfg_defaults(struct input_cfg *c)
 +{
-+	static const char *const def[HK_COUNT] = { "alt+Left", "alt+Home", "alt+Up", "alt+Down", "F11", "ctrl+alt+p" };
++	static const char *const def[HK_COUNT] = { "alt+Left", "alt+Home", "alt+Up", "alt+Down", "F11", "ctrl+alt+p", "ctrl+alt+g" };
 +	int i;
 +
 +	memset(c, 0, sizeof(*c));
++	game_cfg_defaults(&c->game);
 +	for (i = 0; i < HK_COUNT; i++)
 +		hotkey_parse(def[i], &c->hk[i]);
 +}
@@ -4999,6 +5680,23 @@ index 0000000..016b0eb
 +		else if (!strcmp(value, "to-host")) c->clip = CLIP_TO_HOST;
 +		else if (!strcmp(value, "off")) c->clip = CLIP_OFF;
 +		else return fail(err, errlen, "clipboard (both|to-android|to-host|off)", value);
++	} else if (!strcmp(key, "game-joystick")) {
++		if (game_cfg_set_joystick(&c->game, value) != 0)
++			return fail(err, errlen, "joystick (X,Y,RADIUS in percent)", value);
++	} else if (!strcmp(key, "game-key")) {
++		if (game_cfg_set_key(&c->game, value) != 0)
++			return fail(err, errlen, "game key (NAME=X,Y or NAME=none)", value);
++	} else if (!strcmp(key, "game-look") || !strcmp(key, "game-sensitivity") ||
++	           !strcmp(key, "game-pointer-speed") || !strcmp(key, "game-mouse")) {
++		if (game_cfg_set_mouse(&c->game, key + strlen("game-"), value) != 0)
++			return fail(err, errlen, key, value);
++	} else if (!strcmp(key, "game-move")) {
++		if (game_cfg_set_move(&c->game, value) != 0)
++			return fail(err, errlen, "joystick keys (up|left|down|right=KEY[,KEY])", value);
++	} else if (!strcmp(key, "game-map")) {
++		if (strcmp(value, "default"))
++			return fail(err, errlen, "game map (default)", value);
++		game_cfg_defaults(&c->game);
 +	} else if (!strcmp(key, "hotkey")) {
 +		const char *eq = strchr(value, '=');
 +		struct hotkey h;
@@ -5137,10 +5835,10 @@ index 0000000..016b0eb
 +}
 diff --git a/bridge/src/inputmap.h b/bridge/src/inputmap.h
 new file mode 100644
-index 0000000..37175c1
+index 0000000..d1ac0fc
 --- /dev/null
 +++ b/bridge/src/inputmap.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,66 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 + *
 + * Phase 6: the parts of input handling that need neither X11 nor Wayland (configuration, hotkeys,
@@ -5153,13 +5851,15 @@ index 0000000..37175c1
 +#include <stddef.h>
 +#include <stdint.h>
 +
++#include "gamemap.h"
++
 +enum kbd_mode { KBD_AUTO = 0, KBD_RAW };               /* auto: host IME / Unicode layouts are honoured */
 +enum ptr_mode { PTR_MOUSE = 0, PTR_TOUCH };            /* touch: the left button is a finger */
 +enum paste_mode { PASTE_AUTO = 0, PASTE_WAYLAND, PASTE_X11 };
 +/* Phase 7: which way the clipboard crosses between Android and X11 */
 +enum clip_mode { CLIP_BOTH = 0, CLIP_TO_ANDROID, CLIP_TO_HOST, CLIP_OFF };
 +
-+enum hk_action { HK_BACK, HK_HOME, HK_RECENTS, HK_MENU, HK_FULLSCREEN, HK_RELEASE, HK_COUNT };
++enum hk_action { HK_BACK, HK_HOME, HK_RECENTS, HK_MENU, HK_FULLSCREEN, HK_RELEASE, HK_GAME, HK_COUNT };
 +
 +/* modifier bits of a hotkey, same values as the X core state mask */
 +#define HK_SHIFT 0x01u
@@ -5177,10 +5877,12 @@ index 0000000..37175c1
 +	bool right_is_back;
 +	enum clip_mode clip;
 +	struct hotkey hk[HK_COUNT];
++	struct game_cfg game;                   /* keys -> touches while game mode is on */
 +};
 +
 +void input_cfg_defaults(struct input_cfg *c);
-+/* key: "keyboard", "pointer", "right-click", "paste", "clipboard", "hotkey" (value "ACTION=COMBO" or "ACTION=none").
++/* key: "keyboard", "pointer", "right-click", "paste", "clipboard", "game-joystick", "game-key", "game-map" (value "default"),
++ * "game-look", "game-sensitivity", "game-pointer-speed", "game-mouse", "hotkey" (value "ACTION=COMBO" or "ACTION=none").
 + * 0 = ok, -1 = rejected (the configuration is unchanged, err says why). */
 +int input_cfg_set(struct input_cfg *c, const char *key, const char *value, char *err, size_t errlen);
 +int hotkey_parse(const char *s, struct hotkey *out);
@@ -5205,10 +5907,10 @@ index 0000000..37175c1
 +#endif
 diff --git a/bridge/src/main.c b/bridge/src/main.c
 new file mode 100644
-index 0000000..795f580
+index 0000000..45ebc40
 --- /dev/null
 +++ b/bridge/src/main.c
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,352 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 + *
 + * androix-bridge: X11 display backend for the AndroiX Android container (Phase 4: one window,
@@ -5252,7 +5954,14 @@ index 0000000..795f580
 +	"  --right-click WHAT   secondary (default) | back\n"
 +	"  --paste HOW          how composed text reaches Android: auto (default) | wayland | x11\n"
 +	"  --clipboard DIR      both (default) | to-android | to-host | off (text only)\n"
-+	"  --hotkey ACT=COMBO   back, home, recents, menu, fullscreen, release-pointer; 'none' disables\n"
++	"  --hotkey ACT=COMBO   back, home, recents, menu, fullscreen, release-pointer, game-mode; 'none' disables\n"
++	"  --game-joystick X,Y,R   game mode: centre and radius of the WASD stick, percent of the window\n"
++	"  --game-key NAME=X,Y     game mode: a key taps here (percent); NAME=none removes it\n"
++	"  --game-move DIR=KEYS    joystick keys, e.g. up=i or left=a,left\n"
++	"  --game-look X,Y         game mode: where the camera drag starts (percent)\n"
++	"  --game-sensitivity N    game mode: camera speed, 10..500 percent\n"
++	"  --game-pointer-speed N  mouse speed for apps that lock the pointer, 10..500 percent\n"
++	"  --game-mouse MODE       game mode: touch (mouse drags the camera) | pointer (stays a mouse)\n"
 +	"  --dpi N              DPI reported to clients (default: Xft.dpi, else screen size, else 96)\n"
 +	"  --scale N            wl_output scale (default 1; Android handles density itself)\n"
 +	"  --refresh HZ         frame pacing; 'auto' follows the display (default), 0 = unpaced\n"
@@ -5302,7 +6011,8 @@ index 0000000..795f580
 +	OPT_SOCKET = 256, OPT_DISPLAY, OPT_SIZE, OPT_FULLSCREEN, OPT_NO_SHOW, OPT_TITLE, OPT_DPI, OPT_SCALE,
 +	OPT_REFRESH, OPT_PRESENT, OPT_FULL_FRAME, OPT_STATS_FILE, OPT_STATS_INTERVAL, OPT_RUN_FOR, OPT_WIRE,
 +	OPT_PROBE, OPT_MODE, OPT_ICON_DIR, OPT_VERSION, OPT_HELP,
-+	OPT_KEYBOARD, OPT_POINTER, OPT_RIGHT, OPT_PASTE, OPT_CLIPBOARD, OPT_HOTKEY,
++	OPT_KEYBOARD, OPT_POINTER, OPT_RIGHT, OPT_PASTE, OPT_CLIPBOARD, OPT_HOTKEY, OPT_GAME_JOY, OPT_GAME_KEY,
++	OPT_GAME_LOOK, OPT_GAME_SENS, OPT_GAME_SPEED, OPT_GAME_MOUSE, OPT_GAME_MOVE,
 +	OPT_GPU_NODE, OPT_NO_DMABUF, OPT_PROBE_GPU,
 +};
 +
@@ -5331,6 +6041,13 @@ index 0000000..795f580
 +	{ "paste", required_argument, 0, OPT_PASTE },
 +	{ "clipboard", required_argument, 0, OPT_CLIPBOARD },
 +	{ "hotkey", required_argument, 0, OPT_HOTKEY },
++	{ "game-joystick", required_argument, 0, OPT_GAME_JOY },
++	{ "game-key", required_argument, 0, OPT_GAME_KEY },
++	{ "game-look", required_argument, 0, OPT_GAME_LOOK },
++	{ "game-sensitivity", required_argument, 0, OPT_GAME_SENS },
++	{ "game-pointer-speed", required_argument, 0, OPT_GAME_SPEED },
++	{ "game-mouse", required_argument, 0, OPT_GAME_MOUSE },
++	{ "game-move", required_argument, 0, OPT_GAME_MOVE },
 +	{ "gpu-node", required_argument, 0, OPT_GPU_NODE },
 +	{ "no-dmabuf", no_argument, 0, OPT_NO_DMABUF },
 +	{ "probe-gpu", no_argument, 0, OPT_PROBE_GPU },
@@ -5475,8 +6192,11 @@ index 0000000..795f580
 +			break;
 +		case OPT_ICON_DIR: o.icon_dir = optarg; break;
 +		case OPT_KEYBOARD: case OPT_POINTER: case OPT_RIGHT: case OPT_PASTE: case OPT_CLIPBOARD:
-+		case OPT_HOTKEY: {
-+			static const char *const key[] = { "keyboard", "pointer", "right-click", "paste", "clipboard", "hotkey" };
++		case OPT_HOTKEY: case OPT_GAME_JOY: case OPT_GAME_KEY:
++		case OPT_GAME_LOOK: case OPT_GAME_SENS: case OPT_GAME_SPEED: case OPT_GAME_MOUSE: case OPT_GAME_MOVE: {
++			static const char *const key[] = { "keyboard", "pointer", "right-click", "paste", "clipboard", "hotkey",
++			                                   "game-joystick", "game-key", "game-look",
++			                                   "game-sensitivity", "game-pointer-speed", "game-mouse", "game-move" };
 +			char err[128];
 +
 +			if (input_cfg_set(&o.input, key[c - OPT_KEYBOARD], optarg, err, sizeof(err)) != 0) {
@@ -6789,10 +7509,10 @@ index 0000000..178bac0
 +#endif
 diff --git a/bridge/src/wl.c b/bridge/src/wl.c
 new file mode 100644
-index 0000000..1e3c4e6
+index 0000000..4d62131
 --- /dev/null
 +++ b/bridge/src/wl.c
-@@ -0,0 +1,2870 @@
+@@ -0,0 +1,2879 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 + *
 + * Wayland server side of androix-bridge.
@@ -9347,6 +10067,11 @@ index 0000000..1e3c4e6
 +	}
 +	process_fences(b);
 +	flush_config(b);
++	/* reading those replies may have queued more input: take it now, not at the next wakeup */
++	if (x11_dispatch(&b->x, &h) < 0) {
++		b->exit_code = 1;
++		wl_display_terminate(b->display);
++	}
 +	return 0;
 +}
 +
@@ -9583,6 +10308,10 @@ index 0000000..1e3c4e6
 +	}
 +	b->tick_src = wl_event_loop_add_fd(b->loop, b->tick_fd, WL_EVENT_READABLE, tick_cb, b);
 +	b->x_src = wl_event_loop_add_fd(b->loop, b->x.fd, WL_EVENT_READABLE, x_cb, b);
++	/* Waiting for a reply elsewhere (frame fences, the pointer grab) moves events into XCB's own queue,
++	 * where the fd does not show them: a key release could wait there. Look after every dispatch too. */
++	if (b->x_src)
++		wl_event_source_check(b->x_src);
 +	b->stats_src = wl_event_loop_add_timer(b->loop, stats_cb, b);
 +	if (!b->tick_src || !b->x_src || !b->stats_src) {
 +		LOGE("cannot create event sources");
@@ -12411,6 +13140,199 @@ index 0000000..2820e9b
 +	assert(parse("", p) == 0);
 +	return 0;
 +}
+diff --git a/bridge/test/test-gamemap.c b/bridge/test/test-gamemap.c
+new file mode 100644
+index 0000000..ea2d260
+--- /dev/null
++++ b/bridge/test/test-gamemap.c
+@@ -0,0 +1,187 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include <linux/input-event-codes.h>
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "gamemap.h"
++
++static int fails;
++#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); fails++; } } while (0)
++
++static struct { bool down; double x, y; } f[GAME_FINGERS];
++static int bad, events;
++
++static void emit(void *d, int id, enum game_phase p, double x, double y)
++{
++	(void)d;
++	events++;
++	/* a finger never goes down twice, and only a finger that is down moves or lifts */
++	if (id < 0 || id >= GAME_FINGERS || f[id].down != (p != GAME_DOWN)) {
++		bad++;
++		return;
++	}
++	f[id].down = p != GAME_UP;
++	if (p != GAME_UP) {
++		f[id].x = x;
++		f[id].y = y;
++	}
++}
++
++static int fingers(void)
++{
++	int i, n = 0;
++
++	for (i = 0; i < GAME_FINGERS; i++)
++		n += f[i].down;
++	return n;
++}
++
++#define NEAR(a, b) (fabs((a) - (b)) < 1e-4)
++
++int main(void)
++{
++	struct game_cfg c;
++	struct game_state s;
++	const double asp = 9.0 / 16.0;
++	int i;
++
++	game_cfg_defaults(&c);
++	memset(&s, 0, sizeof(s));
++#define KEY(k, p) game_key(&s, &c, (k), (p), asp, emit, NULL)
++
++	CHECK(KEY(KEY_W, true));
++	CHECK(f[GAME_JOY_ID].down && NEAR(f[GAME_JOY_ID].x, 0.18) && NEAR(f[GAME_JOY_ID].y, 0.58));
++	i = events;
++	CHECK(KEY(KEY_W, true) && events == i);                       /* autorepeat */
++	CHECK(KEY(KEY_D, true));
++	CHECK(NEAR(f[GAME_JOY_ID].x, 0.18 + 0.70710678 * 0.14 * asp) && NEAR(f[GAME_JOY_ID].y, 0.72 - 0.70710678 * 0.14));
++	CHECK(KEY(KEY_S, true));                                      /* W+S cancel, D stays */
++	CHECK(NEAR(f[GAME_JOY_ID].y, 0.72) && f[GAME_JOY_ID].x > 0.18);
++	CHECK(KEY(KEY_SPACE, true) && KEY(KEY_LEFTSHIFT, true) && fingers() == 3);
++	CHECK(KEY(KEY_RIGHTSHIFT, true) && fingers() == 3);           /* one button for both */
++	CHECK(KEY(KEY_LEFTSHIFT, false) && fingers() == 3);
++	CHECK(KEY(KEY_RIGHTSHIFT, false) && fingers() == 2);
++	CHECK(KEY(KEY_W, false) && KEY(KEY_S, false) && f[GAME_JOY_ID].down);
++	CHECK(KEY(KEY_D, false) && !f[GAME_JOY_ID].down && fingers() == 1);
++	CHECK(KEY(KEY_SPACE, false) && fingers() == 0);
++
++	CHECK(KEY(KEY_UP, true) && NEAR(f[GAME_JOY_ID].y, 0.58));
++	CHECK(KEY(KEY_W, true) && KEY(KEY_UP, false) && f[GAME_JOY_ID].down);
++	CHECK(KEY(KEY_W, false) && fingers() == 0);
++
++	CHECK(!KEY(KEY_M, true) && !KEY(KEY_M, false) && !KEY(KEY_ESC, true));    /* not mapped */
++	CHECK(!KEY(KEY_A, false));                                    /* never taken: not ours */
++
++	CHECK(KEY(KEY_A, true) && KEY(KEY_E, true) && KEY(KEY_R, true) && KEY(KEY_LEFTCTRL, true));
++	CHECK(fingers() == 4);
++	game_release_all(&s, emit, NULL);
++	CHECK(fingers() == 0 && !KEY(KEY_A, false));
++
++	CHECK(game_cfg_set_key(&c, "m=50,50") == 0 && KEY(KEY_M, true) && NEAR(f[GAME_FIRST_BUTTON_ID].x, 0.5));
++	game_release_all(&s, emit, NULL);
++	CHECK(game_cfg_set_key(&c, "w=10,10") == 0 && KEY(KEY_W, true) && !f[GAME_JOY_ID].down);
++	game_release_all(&s, emit, NULL);
++	CHECK(game_cfg_set_key(&c, "w=none") == 0 && KEY(KEY_W, true) && f[GAME_JOY_ID].down);
++	game_release_all(&s, emit, NULL);
++	CHECK(game_cfg_set_key(&c, "bogus=1,1") == -1 && game_cfg_set_key(&c, "m=101,1") == -1);
++	CHECK(game_cfg_set_key(&c, "m=nan,1") == -1 && game_cfg_set_key(&c, "m=1") == -1);
++	CHECK(game_cfg_set_joystick(&c, "50,50,0") == -1 && game_cfg_set_joystick(&c, "50,50,10x") == -1);
++
++	/* more keys than fingers: the extra ones are swallowed, nothing breaks */
++	{
++		static const int many[] = { KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0 };
++		char v[16];
++
++		for (i = 0; i < 10; i++) {
++			snprintf(v, sizeof(v), "%d=10,10", (i + 1) % 10);
++			CHECK(game_cfg_set_key(&c, v) == 0);
++		}
++		for (i = 0; i < 10; i++)
++			CHECK(KEY(many[i], true));
++		CHECK(fingers() == GAME_FINGERS - GAME_FIRST_BUTTON_ID);
++		for (i = 0; i < 10; i++)
++			CHECK(KEY(many[i], false));
++		CHECK(fingers() == 0);
++	}
++	/* mouse buttons are binds like any key */
++	game_cfg_defaults(&c);
++	CHECK(KEY(BTN_LEFT, true) && KEY(BTN_RIGHT, true) && KEY(BTN_MIDDLE, true) && fingers() == 3);
++	CHECK(KEY(BTN_LEFT, false) && KEY(BTN_RIGHT, false) && KEY(BTN_MIDDLE, false) && fingers() == 0);
++
++	/* camera: a drag from the anchor, scaled by the sensitivity */
++	game_look(&s, &c, 0.05, -0.02, emit, NULL);
++	CHECK(f[GAME_LOOK_ID].down && NEAR(f[GAME_LOOK_ID].x, 0.67) && NEAR(f[GAME_LOOK_ID].y, 0.28));
++	game_look_end(&s, emit, NULL);
++	CHECK(fingers() == 0);
++	CHECK(game_cfg_set_mouse(&c, "sensitivity", "200") == 0);
++	game_look(&s, &c, 0.05, 0.0, emit, NULL);
++	CHECK(NEAR(f[GAME_LOOK_ID].x, 0.72));
++	i = events;
++	game_look(&s, &c, 0.5, 0.0, emit, NULL);             /* past the zone: lifted and put back */
++	CHECK(events > i + 4 && bad == 0 && f[GAME_LOOK_ID].x <= 0.80 + 1e-4);
++	CHECK(KEY(KEY_W, true) && fingers() >= 1);           /* stick and camera together */
++	game_look(&s, &c, -0.01, 0.0, emit, NULL);
++	CHECK(f[GAME_LOOK_ID].down && f[GAME_JOY_ID].down);
++	game_release_all(&s, emit, NULL);
++	CHECK(fingers() == 0);
++	CHECK(game_cfg_set_mouse(&c, "look", "100,0") == 0);
++	game_look(&s, &c, 3.0, -3.0, emit, NULL);            /* an anchor at the edge still works */
++	game_release_all(&s, emit, NULL);
++	CHECK(fingers() == 0);
++	CHECK(game_cfg_set_mouse(&c, "sensitivity", "9") == -1 && game_cfg_set_mouse(&c, "sensitivity", "nan") == -1);
++	CHECK(game_cfg_set_mouse(&c, "mouse", "laser") == -1 && game_cfg_set_mouse(&c, "mouse", "pointer") == 0);
++	CHECK(bad == 0);
++	game_cfg_defaults(&c);                                /* remapped stick */
++	CHECK(game_cfg_set_move(&c, "up=i") == 0 && !KEY(KEY_W, true) && KEY(KEY_I, true) && f[GAME_JOY_ID].down);
++	CHECK(KEY(KEY_I, false) && fingers() == 0);
++	CHECK(game_cfg_set_move(&c, "up=mouse-left") == -1 && game_cfg_set_move(&c, "fly=w") == -1);
++	CHECK(game_cfg_set_move(&c, "up=w,i,k") == -1 && game_cfg_set_move(&c, "up=none") == 0);
++	CHECK(!KEY(KEY_I, true) && fingers() == 0);
++	/* more buttons held than fingers: the waiting one is touched as soon as a finger is free */
++	game_cfg_defaults(&c);
++	{
++		static const uint16_t nine[] = { KEY_SPACE, KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_ENTER, KEY_E, KEY_R,
++		                                 KEY_F, KEY_Q, BTN_LEFT };
++		for (i = 0; i < 9; i++)
++			KEY(nine[i], true);
++		CHECK(fingers() == 8);
++		KEY(KEY_SPACE, false);
++		CHECK(fingers() == 8);
++		for (i = 1; i < 9; i++)
++			KEY(nine[i], false);
++		CHECK(fingers() == 0 && bad == 0);
++	}
++
++	/* stress: keyboard only, mouse only, both; with focus losses. Nothing may stay down. */
++	{
++		static const uint16_t codes[] = { KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_SPACE,
++		                                  KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTCTRL, KEY_E, KEY_R, KEY_F,
++		                                  KEY_Q, KEY_ENTER, BTN_LEFT, BTN_RIGHT, BTN_MIDDLE };
++		const int n = sizeof(codes) / sizeof(codes[0]), keyboard = 15;
++		int mode, k, step;
++
++		srand(1);
++		for (mode = 0; mode < 3; mode++) {           /* 0 keyboard, 1 mouse, 2 combined */
++			for (step = 0; step < 20000; step++) {
++				int what = rand() % 100;
++
++				k = mode == 0 ? rand() % keyboard : mode == 1 ? keyboard + rand() % (n - keyboard)
++				                                              : rand() % n;
++				if (what == 0)
++					game_release_all(&s, emit, NULL);
++				else if (mode && what < 30)
++					game_look(&s, &c, (rand() % 101 - 50) / 500.0, (rand() % 101 - 50) / 500.0, emit, NULL);
++				else
++					KEY(codes[k], rand() & 1);
++			}
++			for (k = 0; k < n; k++)
++				KEY(codes[k], false);
++			game_look_end(&s, emit, NULL);
++			CHECK(fingers() == 0 && bad == 0);
++		}
++	}
++	printf("gamemap: %s\n", fails ? "FAILED" : "ok");
++	return fails != 0;
++}
 diff --git a/bridge/test/test-inputmap.c b/bridge/test/test-inputmap.c
 new file mode 100644
 index 0000000..043cab6
@@ -13367,12 +14289,12 @@ index 0000000..cd70d59
 +
 +#DEBHELPER#
 diff --git a/debian/changelog b/debian/changelog
-index 93cdf64..74a998d 100644
+index 93cdf64..23bc848 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,458 +1,49 @@
+@@ -1,458 +1,63 @@
 -waydroid (1.6.3) bullseye; urgency=medium
-+androix (0.15.0) trixie; urgency=medium
++androix (0.17.0) trixie; urgency=medium
  
 -  * tools: Fix all occurrences of unused variable warning
 -  * tools: Fix all occurrences of catching bare exceptions
@@ -13383,13 +14305,14 @@ index 93cdf64..74a998d 100644
 -  * protocol: Use aidl6 for service manager on API 36+
 -  * hardware_manager: Handle Android reboot/shutdown properly
 -  * gpu: Remove radeon from Vulkan driver map
-+  * Install split APK packages (.apks, .xapk, .apkm), with OBB game data and progress.
++  * Gaming input, Phase 2: mouse camera control, mouse button mapping,
++    sensitivity and pointer speed, Escape releases the captured cursor.
  
 - -- Alessandro Astone <ales.astone@gmail.com>  Thu, 28 May 2026 22:00:52 +0200
-+ -- Sohan <sohan@localhost>  Sun, 27 Dec 2026 12:00:00 +0600
++ -- Sohan <sohan@localhost>  Tue, 29 Dec 2026 12:00:00 +0600
  
 -waydroid (1.6.2) bullseye; urgency=medium
-+androix (0.14.0) trixie; urgency=medium
++androix (0.16.0) trixie; urgency=medium
  
 -  * gpu: add support for xe kernel driver
 -  * session_manager: Catch only GLib.GError exceptions
@@ -13398,14 +14321,14 @@ index 93cdf64..74a998d 100644
 -  * interfaces: Remove unneeded semicolons from line ends
 -  * logcat: Add support for passing arguments
 -  * initializer: Further avoid multiprocessing spawn errors
-+  * Profiles: any name, types vanilla/gapps/foss/custom; rename, OS information,
-+    delete Android OS (keeping app data); profile management in AndroiX Manager.
++  * Gaming input, Phase 1: keyboard to touch (WASD/arrow joystick, key buttons),
++    "androix input game", game mode hotkey Ctrl+Alt+G.
  
 - -- Alessandro Astone <ales.astone@gmail.com>  Sun, 22 Feb 2026 11:50:34 +0100
-+ -- Sohan <sohan@localhost>  Sat, 26 Dec 2026 12:00:00 +0600
++ -- Sohan <sohan@localhost>  Mon, 28 Dec 2026 12:00:00 +0600
  
 -waydroid (1.6.1) bullseye; urgency=medium
-+androix (0.13.0) trixie; urgency=medium
++androix (0.15.0) trixie; urgency=medium
  
 -  * Also consider block device files when checking for preinstalled images (#2136)
 -  * http: Standardize file size and download speed units
@@ -13413,17 +14336,13 @@ index 93cdf64..74a998d 100644
 -  * initializer: Setup verbose logging in the remote init process
 -  * tools: Restore early initialized check
 -  * Upver to 1.6.1
-+  * Drag and drop on the AndroiX window: APKs are installed, other files are copied
-+    to Download/AndroiX and opened or shared (androix drop).
-+  * USB passthrough with a per-device allow list and re-plug handling (androix usb).
-+  * Clipboard sync switch in AndroiX Manager; "androix clipboard on|off".
-+  * Fix: a bridge started by systemd ignored the saved clipboard setting.
++  * Install split APK packages (.apks, .xapk, .apkm), with OBB game data and progress.
  
 - -- Alessandro Astone <ales.astone@gmail.com>  Mon, 29 Dec 2025 18:03:56 +0100
-+ -- Sohan <sohan@localhost>  Fri, 25 Dec 2026 12:00:00 +0600
++ -- Sohan <sohan@localhost>  Sun, 27 Dec 2026 12:00:00 +0600
  
 -waydroid (1.6.0) bullseye; urgency=medium
-+androix (0.12.0) trixie; urgency=medium
++androix (0.14.0) trixie; urgency=medium
  
 -  * prop: Enable the "ro.adb.secure" property (#1096)
 -  * net: Disable adb auto-connect by default
@@ -13469,6 +14388,33 @@ index 93cdf64..74a998d 100644
 -  * readme: Add icon, links to website and FAQ
 -  * services: Add new notification manager
 -  * Upver to 1.6.0
++  * Profiles: any name, types vanilla/gapps/foss/custom; rename, OS information,
++    delete Android OS (keeping app data); profile management in AndroiX Manager.
+ 
+- -- Alessandro Astone <ales.astone@gmail.com>  Fri, 21 Nov 2025 23:05:38 +0100
++ -- Sohan <sohan@localhost>  Sat, 26 Dec 2026 12:00:00 +0600
+ 
+-waydroid (1.5.4) bullseye; urgency=medium
++androix (0.13.0) trixie; urgency=medium
+ 
+-  * shell: Do not abort if classpath env file is missing
+-  * shell: Filter imported environment
++  * Drag and drop on the AndroiX window: APKs are installed, other files are copied
++    to Download/AndroiX and opened or shared (androix drop).
++  * USB passthrough with a per-device allow list and re-plug handling (androix usb).
++  * Clipboard sync switch in AndroiX Manager; "androix clipboard on|off".
++  * Fix: a bridge started by systemd ignored the saved clipboard setting.
+ 
+- -- Alessandro Astone <ales.astone@gmail.com>  Tue, 24 Jun 2025 11:18:15 +0200
++ -- Sohan <sohan@localhost>  Fri, 25 Dec 2026 12:00:00 +0600
+ 
+-waydroid (1.5.3) bullseye; urgency=medium
++androix (0.12.0) trixie; urgency=medium
+ 
+-  * Remove unused python imports
+-  * shell: Import CLASSPATH env that was generated by Android
+-  * prop: Declare OpenGL ES 3.2
+-  * Upver to 1.5.3
 +  * Graphics: linux-dmabuf in the display bridge, so Android can render on the GPU.
 +  * GPU acceleration on/off (androix display gpu, AndroiX Manager); applied at every
 +    container start, with software fallback and a status that checks real frames.
@@ -13476,44 +14422,27 @@ index 93cdf64..74a998d 100644
 +    disconnecting; no frame callbacks for a minimized desktop window.
 +  * New build dependency: libgbm-dev.
  
-- -- Alessandro Astone <ales.astone@gmail.com>  Fri, 21 Nov 2025 23:05:38 +0100
+- -- Alessandro Astone <ales.astone@gmail.com>  Sun, 22 Jun 2025 12:14:13 +0200
 + -- Sohan <sohan@localhost>  Thu, 24 Dec 2026 12:00:00 +0000
  
--waydroid (1.5.4) bullseye; urgency=medium
+-waydroid (1.5.2) bullseye; urgency=medium
 +androix (0.11.1) trixie; urgency=medium
  
--  * shell: Do not abort if classpath env file is missing
--  * shell: Filter imported environment
+-  * arch: Separately identify arm64_only CPUs without AArch32 support
+-  * data: Add a valid registered category to Waydroid.desktop for appstream
+-  * Upver to 1.5.2
 +  * Fix a systemd ordering cycle that dropped the display bridge at login.
 +  * postinst: refresh the Android configuration only on an initialised system.
 +  * purge: remove /var/lib/waydroid safely; user data and backups are kept.
 +  * Require the Python version the bundled gbinder was built for.
 +  * Install ANDROIX.md; force executable bits; do not ship __pycache__.
  
-- -- Alessandro Astone <ales.astone@gmail.com>  Tue, 24 Jun 2025 11:18:15 +0200
+- -- Alessandro Astone <ales.astone@gmail.com>  Fri, 30 May 2025 19:45:21 +0200
 + -- Sohan <sohan@localhost>  Thu, 24 Dec 2026 12:00:00 +0600
  
--waydroid (1.5.3) bullseye; urgency=medium
+-waydroid (1.5.1) bullseye; urgency=medium
 +androix (0.11.0) trixie; urgency=medium
  
--  * Remove unused python imports
--  * shell: Import CLASSPATH env that was generated by Android
--  * prop: Declare OpenGL ES 3.2
--  * Upver to 1.5.3
-+  * First packaged release of AndroiX (Phase 11).
- 
-- -- Alessandro Astone <ales.astone@gmail.com>  Sun, 22 Jun 2025 12:14:13 +0200
--
--waydroid (1.5.2) bullseye; urgency=medium
--
--  * arch: Separately identify arm64_only CPUs without AArch32 support
--  * data: Add a valid registered category to Waydroid.desktop for appstream
--  * Upver to 1.5.2
--
-- -- Alessandro Astone <ales.astone@gmail.com>  Fri, 30 May 2025 19:45:21 +0200
--
--waydroid (1.5.1) bullseye; urgency=medium
--
 -  * lxc: Mount DMA-BUF Heaps
 -  * lxc: Mount DRM device with the same name
 -  * gpu: Check i915_capabilities for the card node
@@ -13521,7 +14450,8 @@ index 93cdf64..74a998d 100644
 -  * gpu: Always prefer lower-numbered render node
 -  * clipboard: Demote warning about missing pyclip to debug level
 -  * Upver to 1.5.1
--
++  * First packaged release of AndroiX (Phase 11).
+ 
 - -- Alessandro Astone <ales.astone@gmail.com>  Wed, 26 Mar 2025 19:37:28 +0100
 -
 -waydroid (1.5.0) bullseye; urgency=medium
@@ -13869,10 +14799,10 @@ index b1bd38b..0000000
 @@ -1 +0,0 @@
 -13
 diff --git a/debian/control b/debian/control
-index fb62502..ca06e48 100644
+index fb62502..5147bd0 100644
 --- a/debian/control
 +++ b/debian/control
-@@ -1,29 +1,19 @@
+@@ -1,29 +1,20 @@
 -Source: waydroid
 -Maintainer: Erfan Abdi <erfangplus@gmail.com>
 +Source: androix
@@ -13912,6 +14842,7 @@ index fb62502..ca06e48 100644
 +Package: androix
 +Architecture: any
 +Depends: ${shlibs:Depends}, ${misc:Depends}, ${python3:Depends}, ${androix:PythonABI}, lxc, python3-gi,
++ python3-gi-cairo,
 + gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, python3-dbus, dbus, polkitd, iptables, dnsmasq-base,
 + e2fsprogs, kmod, iproute2, xdg-utils, pulseaudio-utils, ca-certificates, pipewire-pulse | pulseaudio
 +Conflicts: waydroid
@@ -14000,6 +14931,60 @@ index 68325ad..0000000
 -esac
 -
 -#DEBHELPER#
+diff --git a/docs/GAMING_PHASE5_REPORT.md b/docs/GAMING_PHASE5_REPORT.md
+new file mode 100644
+index 0000000..2a6ebe8
+--- /dev/null
++++ b/docs/GAMING_PHASE5_REPORT.md
+@@ -0,0 +1,21 @@
++# Gaming Phase 5: integration ও test-এর অবস্থা
++
++## এই phase-এ পাওয়া ও ঠিক করা
++- ৪০টির বেশি key map করলে bridge বাড়তিগুলো নিত না (start-এ হলে চালুই হতো না)। সীমা এখন ৬৪।
++- `androix input game map/move/...` দিয়ে বদলানোর পরও mapping আগের profile-এর বলে ধরা হতো, ফলে game launch-এ পরিবর্তন হারাতে পারত। এখন `previous-mapping`-এ থাকে।
++
++## যাচাই
++
++| বিষয় | অবস্থা |
++|---|---|
++| Gaming: C engine, profile, CLI, settings Python → C | automated test pass |
++| Profile apply অন্য input setting না বদলানো, app launch hook | automated test pass |
++| Multi-Window, GPU, Clipboard, Drag & Drop, USB, APK install | আগের regression suite; bridge/Android লাগে এমন test skip হয়েছে |
++| GTK editor (আসল GTK) | test আছে, CI-তে চলবে; এখানে skip |
++| `make install` (staged) | pass |
++| Bridge compile, `.deb` build, install/upgrade/remove | **এখানে চালানো যায়নি**; "AndroiX build" workflow করে |
++| আসল Android, গেম, USB device, GPU | **Untested** (`docs/GAMING_TEST.md`) |
++
++## জানা সীমা
++- Multi-window-এ game mode কোনো একটি window-তে বাঁধা নয়: চালু রেখে অন্য Android app-এ গেলে সেখানেও key touch হয় ও mouse capture হয়। `Ctrl+Alt+G` দিয়ে বন্ধ করুন।
++- Profile window বদলালে নিজে থেকে বদলায় না, শুধু `androix app launch`-এ।
+diff --git a/docs/GAMING_TEST.md b/docs/GAMING_TEST.md
+new file mode 100644
+index 0000000..ac140a0
+--- /dev/null
++++ b/docs/GAMING_TEST.md
+@@ -0,0 +1,21 @@
++# Gaming input: হাতে করার test (Phase 4)
++
++শুরুতে: `androix start`, গেম খুলুন, profile apply করুন, `Ctrl+Alt+G`।
++
++| # | কী করবেন | কী হওয়া উচিত |
++|---|---|---|
++| 1 | শুধু keyboard: W+D চেপে Space, Shift | কোণাকুণি চলবে, দুই button-ও কাজ করবে |
++| 2 | শুধু mouse: নাড়ান, Left+Right click | camera ঘুরবে, দুই action হবে |
++| 3 | একসঙ্গে: W চেপে camera ঘোরান, Left click | চলা, ঘোরা, fire একসঙ্গে |
++| 4 | W চেপে রেখে Alt+Tab (আগে mouse ছাড়তে হলে `Esc`) | character থামবে |
++| 5 | ফিরে এসে আবার W | সঙ্গে সঙ্গে চলবে, mouse আবার capture হবে |
++| 6 | W চেপে রেখে `Ctrl+Alt+G` | সব touch ছেড়ে যাবে |
++| 7 | W চেপে রেখে window minimize / resize | কিছু আটকে থাকবে না |
++
++## গেম compatibility
++
++| গেম (package) | চলা | camera | button | মন্তব্য |
++|---|---|---|---|---|
++| | | | | |
++
++কিছু গেম emulator/container শনাক্ত করে চলতে না-ও দিতে পারে, বা account-এ ব্যবস্থা নিতে পারে। আসল account-এ পরীক্ষার আগে গেমের নিয়ম দেখে নিন।
 diff --git a/scripts/bench-bridge.py b/scripts/bench-bridge.py
 new file mode 100755
 index 0000000..981389a
@@ -14184,7 +15169,7 @@ index 0000000..04a6c67
 +dpkg-buildpackage -us -uc -b
 diff --git a/scripts/install-deps-debian13.sh b/scripts/install-deps-debian13.sh
 new file mode 100755
-index 0000000..797e1ac
+index 0000000..3b4b979
 --- /dev/null
 +++ b/scripts/install-deps-debian13.sh
 @@ -0,0 +1,135 @@
@@ -14211,7 +15196,7 @@ index 0000000..797e1ac
 +# Environment (for tests): ANDROIX_OS_RELEASE, ANDROIX_APT_CACHE.
 +set -euo pipefail
 +
-+RUNTIME_PKGS=(lxc xdg-utils python3 python3-dbus python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 dbus polkitd pipewire-pulse
++RUNTIME_PKGS=(lxc xdg-utils python3 python3-dbus python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 dbus polkitd pipewire-pulse
 +              iptables dnsmasq-base kmod iproute2 libx11-6 pulseaudio-utils ca-certificates)
 +GBINDER_PKGS=(python3-gbinder libgbinder1)
 +BUILD_PKGS=(build-essential meson ninja-build pkg-config patch unzip zip python3-pip
@@ -14219,7 +15204,7 @@ index 0000000..797e1ac
 +BRIDGE_PKGS=(libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libxcb-shm0-dev
 +             libxcb-randr0-dev libxcb-keysyms1-dev zlib1g-dev
 +             libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-imdkit-dev libgbm-dev)
-+GUI_PKGS=(gir1.2-gtk-4.0 gir1.2-adw-1)
++GUI_PKGS=(python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1)
 +PYLIBS_DIR=/usr/lib/androix/pylibs
 +
 +die()  { echo "error: $*" >&2; exit 1; }
@@ -18722,6 +19707,342 @@ index 0000000..7fcd6ed
 +        text = (ROOT / "tools/__init__.py").read_text()
 +        self.assertIn('ANDROIX_SHOW_FULL_UI', text)
 +        self.assertIn("showFullUINow", text)
+diff --git a/tests/test_gamemap.py b/tests/test_gamemap.py
+new file mode 100644
+index 0000000..21b5675
+--- /dev/null
++++ b/tests/test_gamemap.py
+@@ -0,0 +1,86 @@
++"""Gaming input: the C unit test of keys -> touches, and `androix input game`."""
++import os
++import re
++import shutil
++import subprocess
++import tempfile
++import types
++import unittest
++from unittest import mock
++
++from tests import _engine  # noqa: F401
++from tools.actions import display, inputctl, runtime
++from tools.helpers import inputcfg
++
++SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bridge")
++
++
++class CUnit(unittest.TestCase):
++    @unittest.skipUnless(shutil.which("cc") and os.path.exists("/usr/include/linux/input-event-codes.h"),
++                         "needs a C compiler and the Linux headers")
++    def test_keys_become_touches(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            exe = os.path.join(tmp, "t")
++            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(SRC, "src"),
++                            os.path.join(SRC, "test", "test-gamemap.c"), os.path.join(SRC, "src", "gamemap.c"),
++                            "-lm", "-o", exe], check=True)
++            subprocess.run([exe], check=True, capture_output=True)
++
++    def test_python_and_c_agree(self):
++        with open(os.path.join(SRC, "src", "gamemap.c")) as f:
++            c = f.read()
++        self.assertEqual(sorted(re.findall(r'\{ "([\w-]+)", (?:KEY|BTN)_', c)), sorted(inputcfg.GAME_KEYS))
++        defaults = {n: (int(x), int(y)) for n, x, y in re.findall(r'"([\w-]+)=(\d+),(\d+)"', c)}
++        self.assertEqual(defaults, inputcfg.GAME_DEFAULT_KEYS)
++        self.assertIn('"{},{},{}"'.format(*inputcfg.GAME_JOYSTICK), c)
++        self.assertIn('"{},{}"'.format(*inputcfg.GAME_LOOK), c)
++
++
++class Command(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        p = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp.name, "XDG_RUNTIME_DIR": tmp.name})
++        p.start()
++        self.addCleanup(p.stop)
++        self.lines, self.sent = [], []
++
++    def game(self, *values, running=False):
++        args = types.SimpleNamespace(input_action="game", values=list(values))
++        with mock.patch.object(display, "running_bridge_pid", return_value=1 if running else None):
++            return inputctl.input_command(args, out=self.lines.append, send=lambda m: self.sent.append(m) or True)
++
++    def test_on_needs_a_display(self):
++        self.assertEqual(self.game("on"), runtime.EXIT_NOT_RUNNING)
++        self.assertEqual(self.game("toggle", running=True), runtime.EXIT_OK)
++        self.assertEqual(self.sent, ["set game toggle"])
++
++    def test_the_map_is_saved_and_passed_to_the_bridge(self):
++        self.assertEqual(self.game("map", "M", "50", "40.5", running=True), runtime.EXIT_OK)
++        self.assertEqual(self.game("unmap", "q"), runtime.EXIT_OK)
++        self.assertEqual(self.game("joystick", "20", "70", "12"), runtime.EXIT_OK)
++        self.assertEqual(self.sent, ["set game-key m=50,40.5"])
++        self.assertEqual(inputcfg.bridge_args(inputcfg.load()),
++                         ["--game-joystick", "20,70,12", "--game-key", "m=50,40.5", "--game-key", "q=none"])
++        self.assertEqual(self.game("reset"), runtime.EXIT_OK)
++        self.assertEqual(inputcfg.bridge_args(inputcfg.load()), [])
++
++    def test_mouse_settings(self):
++        for argv in (("mouse", "pointer"), ("look", "60", "40"), ("sensitivity", "150"), ("speed", "80")):
++            self.assertEqual(self.game(*argv, running=True), runtime.EXIT_OK, argv)
++        self.assertEqual(self.sent, ["set game-mouse pointer", "set game-look 60,40",
++                                     "set game-sensitivity 150", "set game-pointer-speed 80"])
++        self.assertEqual(inputcfg.bridge_args(inputcfg.load()),
++                         ["--game-look", "60,40", "--game-sensitivity", "150", "--game-pointer-speed", "80",
++                          "--game-mouse", "pointer"])
++
++    def test_bad_input_changes_nothing(self):
++        for argv in (("map", "f13", "1", "1"), ("map", "a", "101", "1"), ("map", "a", "nan", "1"),
++                     ("joystick", "1", "1", "0"), ("unmap",), ("fly",),
++                     ("mouse", "laser"), ("sensitivity", "5"), ("speed", "nan"), ("look", "1")):
++            self.assertEqual(self.game(*argv), runtime.EXIT_FAIL, argv)
++        self.assertFalse(os.path.exists(inputcfg.config_path()))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_gameprofiles.py b/tests/test_gameprofiles.py
+new file mode 100644
+index 0000000..68c64e0
+--- /dev/null
++++ b/tests/test_gameprofiles.py
+@@ -0,0 +1,80 @@
++"""Gaming Phase 3: key mapping profiles and the editor's model."""
++import json
++import os
++import tempfile
++import unittest
++from unittest import mock
++
++from tests import _engine  # noqa: F401
++from tools.actions import inputctl, runtime
++from tools.gui import gamemodel
++from tools.helpers import gameprofiles, inputcfg
++
++
++class Base(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.tmp = tmp.name
++        p = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp.name, "XDG_RUNTIME_DIR": tmp.name})
++        p.start()
++        self.addCleanup(p.stop)
++
++
++class Profiles(Base):
++    def test_save_rename_delete_and_package(self):
++        gameprofiles.write("এক", {"joystick": [20, 70, 10]}, "com.a.game")
++        gameprofiles.write("two", {}, "com.a.game")
++        self.assertEqual(gameprofiles.for_package("com.a.game"), "two")
++        gameprofiles.rename("two", "three")
++        gameprofiles.delete("এক")
++        self.assertEqual(gameprofiles.names(), ["three"])
++        for bad in ("../x", ".x", "", "a/b"):
++            with self.assertRaises(inputcfg.InputError):
++                gameprofiles.write(bad, {})
++
++    def test_export_import(self):
++        gameprofiles.write("a", {"keys": {"m": [1, 2], "q": None}, "move": {"up": ["i"]}}, "com.a")
++        path = os.path.join(self.tmp, "a.json")
++        gameprofiles.export("a", path)
++        self.assertEqual(gameprofiles.import_file(path), "a 2")
++        self.assertEqual(gameprofiles.read("a 2")["game"], gameprofiles.read("a")["game"])
++        self.assertEqual(gameprofiles.read("a 2")["package"], "")
++        for text in ("x", "[]", json.dumps({"format": gameprofiles.FORMAT, "version": 1, "name": "b",
++                                            "game": {"keys": {"m": [200, 0]}}})):
++            with open(path, "w") as f:
++                f.write(text)
++            with self.assertRaises(inputcfg.InputError):
++                gameprofiles.import_file(path)
++
++    def test_apply_keeps_an_unsaved_mapping(self):
++        lines = []
++        inputctl._game_command(["map", "m", "5", "5"], lines.append, lambda m: True)
++        gameprofiles.write("a", {"move": {"up": ["i"]}})
++        messages = gameprofiles.apply(gameprofiles.read("a")["game"], "a")
++        self.assertEqual(messages, ["set game-map default", "set game-move up=i"])
++        self.assertIn("m", gameprofiles.read(gameprofiles.BACKUP)["game"]["keys"])
++        self.assertEqual(inputcfg.load()["game"]["profile"], "a")
++        self.assertIn("--game-move", inputcfg.bridge_args(inputcfg.load()))
++
++    def test_command_line(self):
++        lines = []
++        run = lambda *v: inputctl._game_command(list(v), lines.append, lambda m: True)
++        self.assertEqual(run("move", "up", "i"), runtime.EXIT_OK)
++        self.assertEqual(run("profile", "save", "a", "com.a"), runtime.EXIT_OK)
++        self.assertEqual(run("profile", "use", "a"), runtime.EXIT_OK)
++        self.assertEqual(run("profile", "use", "nope"), runtime.EXIT_FAIL)
++
++
++class Model(Base):
++    def test_round_trip_drag_and_conflicts(self):
++        full = gamemodel.expand({})
++        self.assertEqual(gamemodel.compact(full), {})
++        self.assertEqual(gamemodel.hit(full, 880, 360, 1000, 500), "space")
++        gamemodel.move_to(full, "space", 120, -3)
++        del full["keys"]["q"]
++        self.assertEqual(gamemodel.compact(full), {"keys": {"space": [100, 0], "q": None}})
++        with self.assertRaises(inputcfg.InputError):
++            gamemodel.add_key(full, "w")
++        with self.assertRaises(inputcfg.InputError):
++            gamemodel.set_move(full, "up", "e")
+diff --git a/tests/test_gaming_integration.py b/tests/test_gaming_integration.py
+new file mode 100644
+index 0000000..dbb0517
+--- /dev/null
++++ b/tests/test_gaming_integration.py
+@@ -0,0 +1,152 @@
++"""Gaming Phase 5: the new pieces together, and with the settings and features next to them."""
++import os
++import shutil
++import socket
++import subprocess
++import sys
++import tempfile
++import unittest
++from unittest import mock
++
++from tests import _engine  # noqa: F401
++from tools.actions import app_manager, inputctl
++from tools.helpers import gameprofiles, inputcfg
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++SRC = os.path.join(ROOT, "bridge", "src")
++
++# feeds "setting value" lines to the same setters the bridge uses
++HARNESS = r'''
++#include <stdio.h>
++#include <string.h>
++#include "gamemap.h"
++int main(void)
++{
++	struct game_cfg c;
++	char line[256], *v;
++	int bad = 0;
++
++	game_cfg_defaults(&c);
++	while (fgets(line, sizeof(line), stdin)) {
++		line[strcspn(line, "\n")] = 0;
++		if (!(v = strchr(line, ' ')))
++			return 2;
++		*v++ = 0;
++		if (!strcmp(line, "game-joystick")) bad |= game_cfg_set_joystick(&c, v) != 0;
++		else if (!strcmp(line, "game-key")) bad |= game_cfg_set_key(&c, v) != 0;
++		else if (!strcmp(line, "game-move")) bad |= game_cfg_set_move(&c, v) != 0;
++		else bad |= game_cfg_set_mouse(&c, line + 5, v) != 0;
++	}
++	printf("%d\n", c.nbinds);
++	return bad;
++}
++'''
++
++# the real editor on a real GTK
++SMOKE = r'''
++from tests import _engine
++import cairo, gi
++gi.require_version("Gtk", "4.0")
++gi.require_version("Adw", "1")
++from gi.repository import Adw, GLib, Gtk
++from tools.gui.gameeditor import GameEditor
++
++class Window:
++    def toast(self, text):
++        print(text)
++
++Adw.init()
++editor = GameEditor(Adw, GLib, Gtk, Window())
++window = Gtk.Window()
++window.set_child(editor.page)
++window.present()
++for _ in range(200):
++    GLib.MainContext.default().iteration(False)
++editor.keys.set_selected(12)
++editor.add()
++editor.drag_begin(None, 1, 1)
++editor.draw(None, cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 640, 360)), 640, 360)
++assert editor.store("smoke")
++editor.open("smoke")
++editor.apply()
++assert "m" in editor.full["keys"]
++'''
++
++
++class Base(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.tmp = tmp.name
++        p = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp.name, "XDG_RUNTIME_DIR": tmp.name})
++        p.start()
++        self.addCleanup(p.stop)
++
++
++class Together(Base):
++    @unittest.skipUnless(shutil.which("cc") and os.path.exists("/usr/include/linux/input-event-codes.h"),
++                         "needs a C compiler and the Linux headers")
++    def test_the_bridge_takes_every_key_the_editor_offers(self):
++        full = {"joystick": [20, 70, 12.5], "look": [60, 30], "sensitivity": 250, "pointer-speed": 40,
++                "mouse": "touch", "move": {"up": ["i"], "left": []},
++                "keys": {n: [50, 50] for n in inputcfg.GAME_KEYS}}
++        lines = "".join("{} {}\n".format(*p) for p in inputcfg.game_settings(gameprofiles.check_game(full)))
++        exe, src = os.path.join(self.tmp, "h"), os.path.join(self.tmp, "h.c")
++        with open(src, "w") as f:
++            f.write(HARNESS)
++        subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", SRC, src, os.path.join(SRC, "gamemap.c"),
++                        "-lm", "-o", exe], check=True)
++        r = subprocess.run([exe], input=lines, capture_output=True, text=True)
++        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(len(inputcfg.GAME_KEYS))))
++
++    def test_a_profile_leaves_the_other_settings_alone(self):
++        cfg = inputcfg.load()
++        cfg.update({"keyboard": "raw", "right-click": "back", "hotkeys": {"back": "ctrl+b"}})
++        inputcfg.save(cfg)
++        gameprofiles.apply({"mouse": "pointer"}, None)
++        after = inputcfg.load()
++        self.assertEqual((after["keyboard"], after["right-click"], after["hotkeys"]),
++                         ("raw", "back", {"back": "ctrl+b"}))
++
++    def test_launching_a_game_sends_its_profile_to_the_bridge(self):
++        gameprofiles.write("g", {"joystick": [20, 70, 10]}, "com.a.game")
++        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as bridge:
++            bridge.bind(inputctl.control_path())
++            bridge.settimeout(2)
++            app_manager.apply_game_profile("com.a.game")
++            self.assertEqual([bridge.recv(256), bridge.recv(256)],
++                             [b"set game-map default", b"set game-joystick 20,70,10"])
++            bridge.setblocking(False)
++            app_manager.apply_game_profile("com.a.game")          # already in use
++            app_manager.apply_game_profile("com.other")           # no profile
++            with self.assertRaises(BlockingIOError):
++                bridge.recv(256)
++
++    def test_a_broken_profile_never_stops_a_launch(self):
++        os.makedirs(gameprofiles.folder())
++        with open(os.path.join(gameprofiles.folder(), "x.json"), "w") as f:
++            f.write("{broken")
++        app_manager.apply_game_profile("com.a.game")
++
++    def test_a_command_line_change_survives_the_next_launch_as_a_backup(self):
++        gameprofiles.write("g", {}, "com.a.game")
++        gameprofiles.apply({}, "g")
++        inputctl._game_command(["map", "m", "5", "5"], lambda line: None, lambda m: True)
++        self.assertNotIn("profile", inputcfg.load()["game"])
++        app_manager.apply_game_profile("com.a.game")
++        self.assertIn("m", gameprofiles.read(gameprofiles.BACKUP)["game"]["keys"])
++
++
++def _have_gtk():
++    code = "import cairo, gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')"
++    return bool(shutil.which("xvfb-run")) and \
++        subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0
++
++
++class RealGtk(Base):
++    @unittest.skipUnless(_have_gtk(), "needs GTK4, libadwaita, python3-gi-cairo and xvfb-run")
++    def test_the_editor_runs(self):
++        r = subprocess.run(["xvfb-run", "-a", sys.executable, "-c", SMOKE], cwd=ROOT, capture_output=True,
++                           text=True, timeout=120)
++        self.assertEqual(r.returncode, 0, r.stderr)
++        self.assertNotIn("Traceback", r.stderr)
 diff --git a/tests/test_icon.py b/tests/test_icon.py
 new file mode 100644
 index 0000000..ed5a0c6
@@ -23306,10 +24627,10 @@ index d906bc8..cbef61b 100644
 +from tools.actions import appctl
 +from tools.actions import profilectl
 diff --git a/tools/actions/app_manager.py b/tools/actions/app_manager.py
-index 9fceb11..34d9876 100644
+index 9fceb11..e331f8c 100644
 --- a/tools/actions/app_manager.py
 +++ b/tools/actions/app_manager.py
-@@ -4,6 +4,7 @@ import logging
+@@ -4,12 +4,15 @@ import logging
  import os
  import shutil
  import time
@@ -23317,7 +24638,15 @@ index 9fceb11..34d9876 100644
  import tools.config
  import tools.helpers.props
  import tools.helpers.ipc
-@@ -68,8 +69,11 @@ def maybeLaunchLater(args, launchNow):
+ from tools.interfaces import IPlatform
+ from tools.interfaces import IStatusBarService
+ import dbus
++from tools.actions import inputctl
++from tools.helpers import gameprofiles, inputcfg
+ 
+ def install(args):
+     try:
+@@ -68,14 +71,30 @@ def maybeLaunchLater(args, launchNow):
              logging.error("Failed to unfreeze container. Trying to launch anyways...")
          launchNow()
      except dbus.DBusException:
@@ -23328,10 +24657,29 @@ index 9fceb11..34d9876 100644
 +        start_args = types.SimpleNamespace(headless=False, verbose=getattr(args, "verbose", False))
 +        if tools.actions.runtime.start(start_args) == 0:
 +            launchNow()
++
++
++def apply_game_profile(package):
++    """A game with its own key mapping profile gets it when it is launched. Never stops the launch."""
++    try:
++        name = gameprofiles.for_package(package)
++        if name and inputcfg.load()["game"].get("profile") != name:
++            for message in gameprofiles.apply(gameprofiles.read(name)["game"], name):
++                inputctl.send_control(message)
++    except (OSError, ValueError) as e:
++        logging.warning("game profile: {}".format(e))
++
  
  def launch(args):
      def justLaunch():
-@@ -115,21 +119,23 @@ def list(args):
+         platformService = IPlatform.get_service(args)
+         if platformService:
+             platformService.setprop("waydroid.active_apps", args.PACKAGE)
++            apply_game_profile(args.PACKAGE)
+             platformService.launchApp(args.PACKAGE)
+             multiwin = platformService.getprop(
+                 "persist.waydroid.multi_windows", "false")
+@@ -115,21 +134,23 @@ def list(args):
      except dbus.DBusException:
          logging.error("WayDroid session is stopped")
  
@@ -25202,10 +26550,10 @@ index 6044520..f99a028 100644
              grid.set_hexpand(True)
 diff --git a/tools/actions/inputctl.py b/tools/actions/inputctl.py
 new file mode 100644
-index 0000000..e8b5170
+index 0000000..48aa61f
 --- /dev/null
 +++ b/tools/actions/inputctl.py
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,256 @@
 +# AndroiX (Phase 6): `androix input`.
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +#
@@ -25214,13 +26562,22 @@ index 0000000..e8b5170
 +#   androix input hotkey ACTION COMBO      e.g. back ctrl+b, or `none` to disable
 +#   androix input reset                    back to the defaults
 +#   androix input key back|home|recents|menu
++#   androix input game on|off|toggle       keyboard -> touch for games (also ctrl+alt+g)
++#   androix input game [show]              the key map
++#   androix input game joystick X Y R      WASD / arrow stick: centre and radius, percent of the window
++#   androix input game map KEY X Y         KEY taps at X,Y (percent); `unmap KEY` removes it
++#   androix input game mouse touch|pointer touch: the mouse drags the camera and clicks are touches
++#   androix input game look X Y            where the camera drag starts
++#   androix input game sensitivity N       camera speed, 10..500 percent
++#   androix input game speed N             mouse speed for apps that lock the pointer, 10..500 percent
++#   androix input game reset
 +#   androix input type "text"              type text (Bangla too) into the focused Android app
 +import os
 +import socket
 +import subprocess
 +
 +from tools.actions import display, runtime
-+from tools.helpers import inputcfg
++from tools.helpers import gameprofiles, inputcfg
 +
 +KEYS = ("back", "home", "recents", "menu")
 +TEXT_MAX = 4096
@@ -25265,9 +26622,137 @@ index 0000000..e8b5170
 +        out("  {:<16} {}".format(action, cfg["hotkeys"].get(action, default)))
 +
 +
++def _show_game(cfg, out):
++    game = cfg.get("game") or {}
++    keys = dict(inputcfg.GAME_DEFAULT_KEYS, **game.get("keys", {}))
++    for direction, default in inputcfg.GAME_MOVE.items():
++        out("stick {:<6} {}".format(direction, " ".join(game.get("move", {}).get(direction, default)) or "-"))
++    out("joystick (WASD, arrows): x {} y {} radius {}".format(*game.get("joystick", inputcfg.GAME_JOYSTICK)))
++    out("camera: start x {} y {}".format(*game.get("look", inputcfg.GAME_LOOK)))
++    out("mouse {}, sensitivity {}, pointer speed {}".format(
++        game.get("mouse", "touch"), game.get("sensitivity", 100), game.get("pointer-speed", 100)))
++    for name, pos in keys.items():
++        if pos is not None:
++            out("  {:<10} x {} y {}".format(name, *pos))
++
++
++PROFILE_USAGE = ("Usage: androix input game profile list | save NAME [PACKAGE] | use NAME | rename OLD NEW | "
++                 "delete NAME | export NAME FILE | import FILE [NAME]")
++
++
++def _profile_command(values, out, send):
++    op, rest = (values[0], values[1:]) if values else ("list", [])
++    need = {"list": (0,), "save": (1, 2), "use": (1,), "rename": (2,), "delete": (1,), "export": (2,),
++            "import": (1, 2)}
++    if len(rest) not in need.get(op, ()):
++        out(PROFILE_USAGE)
++        return runtime.EXIT_FAIL
++    try:
++        if op == "list":
++            active = inputcfg.load()["game"].get("profile")
++            for name in gameprofiles.names():
++                try:
++                    package = gameprofiles.read(name)["package"]
++                except inputcfg.InputError:
++                    package = "(broken file)"
++                out("{} {}  {}".format("*" if name == active else " ", name, package))
++        elif op == "save":
++            package = rest[1] if len(rest) > 1 else ""
++            if not package and rest[0] in gameprofiles.names():
++                package = gameprofiles.read(rest[0])["package"]
++            gameprofiles.write(rest[0], inputcfg.load()["game"], package)
++            gameprofiles.apply(inputcfg.load()["game"], rest[0])
++            out("Saved profile '{}'.".format(rest[0]))
++        elif op == "use":
++            return _applied(gameprofiles.apply(gameprofiles.read(rest[0])["game"], rest[0]), out, send)
++        elif op == "rename":
++            gameprofiles.rename(*rest)
++        elif op == "delete":
++            gameprofiles.delete(rest[0])
++        elif op == "export":
++            gameprofiles.export(*rest)
++        else:
++            out("Imported as '{}'.".format(gameprofiles.import_file(*rest)))
++    except (inputcfg.InputError, OSError) as e:
++        out("Error: {}".format(e))
++        return runtime.EXIT_FAIL
++    return runtime.EXIT_OK
++
++
++def _game_command(values, out, send):
++    op, rest = (values[0], values[1:]) if values else ("show", [])
++    if op == "profile":
++        return _profile_command(rest, out, send)
++    if op == "move":                        # move up|left|down|right [KEY [KEY]]
++        cfg = inputcfg.load()
++        try:
++            if not rest:
++                raise inputcfg.InputError("usage: androix input game move up|left|down|right [KEY [KEY]]")
++            names = inputcfg.check_move(rest[0], rest[1:])
++            cfg["game"].setdefault("move", {})[rest[0]] = names
++            cfg["game"].pop("profile", None)       # changed by hand: no longer that profile
++            inputcfg.save(cfg)
++        except (inputcfg.InputError, OSError) as e:
++            out("Error: {}".format(e))
++            return runtime.EXIT_FAIL
++        return _applied(["set game-move {}={}".format(rest[0], ",".join(names) or "none")], out, send)
++    need = {"on": 0, "off": 0, "toggle": 0, "show": 0, "reset": 0, "joystick": 3, "map": 3, "unmap": 1,
++            "mouse": 1, "look": 2, "sensitivity": 1, "speed": 1}
++    if op not in need or len(rest) != need[op]:
++        out("Usage: androix input game on|off|toggle|show|reset | joystick X Y R | map KEY X Y | unmap KEY | "
++            "mouse touch|pointer | look X Y | sensitivity N | speed N")
++        return runtime.EXIT_FAIL
++    if op in ("on", "off", "toggle"):
++        if not display.running_bridge_pid() or not send("set game " + op):
++            out("The AndroiX display is not running (androix start).")
++            return runtime.EXIT_NOT_RUNNING
++        return runtime.EXIT_OK
++
++    cfg = inputcfg.load()
++    if op == "show":
++        _show_game(cfg, out)
++        return runtime.EXIT_OK
++    try:
++        if op == "reset":
++            cfg["game"] = {}
++            messages = ["set game-map default"]
++        elif op == "joystick":
++            nums = inputcfg.check_joystick(rest)
++            cfg["game"]["joystick"] = nums
++            messages = ["set game-joystick {},{},{}".format(*nums)]
++        elif op == "look":
++            nums = inputcfg.check_look(rest)
++            cfg["game"]["look"] = nums
++            messages = ["set game-look {},{}".format(*nums)]
++        elif op in ("mouse", "sensitivity", "speed"):
++            name = "pointer-speed" if op == "speed" else op
++            value = inputcfg.check_mouse(rest[0]) if op == "mouse" else inputcfg.check_speed(rest[0])
++            cfg["game"][name] = value
++            messages = ["set game-{} {}".format(name, value)]
++        else:
++            name = rest[0].lower()
++            pos = inputcfg.check_game_key(name, rest[1:] if op == "map" else None)
++            cfg["game"].setdefault("keys", {})[name] = pos
++            messages = ["set game-key {}={}".format(name, "none" if pos is None else "{},{}".format(*pos))]
++        cfg["game"].pop("profile", None)       # changed by hand: no longer that profile
++        inputcfg.save(cfg)
++    except (inputcfg.InputError, OSError) as e:
++        out("Error: {}".format(e))
++        return runtime.EXIT_FAIL
++    return _applied(messages, out, send)
++
++
++def _applied(messages, out, send):
++    live = bool(display.running_bridge_pid()) and all([send(m) for m in messages])
++    out("Saved{}.".format(" and applied to the running display" if live else "; applies with the next androix start"))
++    return runtime.EXIT_OK
++
++
 +def input_command(args, out=print, send=send_control, accepts=bridge_accepts_hotkey):
 +    op = getattr(args, "input_action", None) or "status"
 +    values = list(getattr(args, "values", None) or [])
++    if op == "game":
++        return _game_command(values, out, send)
 +    need = {"status": 0, "set": 2, "hotkey": 2, "reset": 0, "key": 1, "type": 1}
 +    if len(values) != need[op]:
 +        out("Error: 'androix input {}' takes {} value(s). See: androix input --help".format(op, need[op]))
@@ -25295,9 +26780,10 @@ index 0000000..e8b5170
 +        _show(cfg, out)
 +        stats = (display.read_stats() or {}).get("input") if display.running_bridge_pid() else None
 +        if stats:
-+            out("running:     host input method {}, pointer {}".format(
++            out("running:     host input method {}, pointer {}, game mode {}".format(
 +                "connected" if stats.get("ime") else "not connected",
-+                "captured" if stats.get("captured") else "free"))
++                "captured" if stats.get("captured") else "free",
++                "on" if stats.get("game") else "off"))
 +        return runtime.EXIT_OK
 +
 +    messages = []
@@ -25315,16 +26801,15 @@ index 0000000..e8b5170
 +            cfg["hotkeys"][action] = combo
 +            messages = ["set hotkey {}={}".format(action, combo)]
 +        else:
-+            cfg = dict(inputcfg.DEFAULTS, hotkeys={})
++            cfg = dict(inputcfg.DEFAULTS, hotkeys={}, game={})
 +            messages = ["set {} {}".format(k, v) for k, v in inputcfg.DEFAULTS.items()]
 +            messages += ["set hotkey {}={}".format(a, c) for a, c in inputcfg.HOTKEYS.items()]
++            messages.append("set game-map default")
 +        inputcfg.save(cfg)
 +    except (inputcfg.InputError, OSError) as e:
 +        out("Error: {}".format(e))
 +        return runtime.EXIT_FAIL
-+    live = bool(display.running_bridge_pid()) and all([send(m) for m in messages])
-+    out("Saved{}.".format(" and applied to the running display" if live else "; applies with the next androix start"))
-+    return runtime.EXIT_OK
++    return _applied(messages, out, send)
 diff --git a/tools/actions/profilectl.py b/tools/actions/profilectl.py
 new file mode 100644
 index 0000000..9ba8818
@@ -27563,10 +29048,10 @@ index 0000000..1da62a7
 +# AndroiX (Phase 10): the Manager window. model.py is toolkit-free; app.py is the GTK4 view.
 diff --git a/tools/gui/app.py b/tools/gui/app.py
 new file mode 100644
-index 0000000..a81e290
+index 0000000..6eb58e7
 --- /dev/null
 +++ b/tools/gui/app.py
-@@ -0,0 +1,692 @@
+@@ -0,0 +1,694 @@
 +# AndroiX (Phase 10): AndroiX Manager (GTK4 + libadwaita >= 1.5).
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +import os
@@ -27598,6 +29083,7 @@ index 0000000..a81e290
 +    """The classes are built here so that the module can be imported without GTK."""
 +    from tools.actions import desktopctl
 +    from tools.gui import model
++    from tools.gui.gameeditor import GameEditor
 +    from tools.helpers import clipcfg, desktop, dropcfg
 +
 +    def button(label, callback, css=None):
@@ -27639,6 +29125,7 @@ index 0000000..a81e290
 +                    ("status", "Status", "computer-symbolic", self.status_page()),
 +                    ("apps", "Apps", "view-app-grid-symbolic", self.apps_page()),
 +                    ("devices", "Devices", "drive-removable-media-symbolic", self.devices_page()),
++                    ("gaming", "Gaming", "input-gaming-symbolic", GameEditor(Adw, GLib, Gtk, self).page),
 +                    ("profiles", "Profiles", "system-users-symbolic", self.profiles_page()),
 +                    ("log", "Log", "text-x-generic-symbolic", self.log_page())):
 +                self.stack.add_titled_with_icon(page, name, title, icon)
@@ -28259,6 +29746,458 @@ index 0000000..a81e290
 +            self.send_notification("androix-operation", note)
 +
 +    return Application()
+diff --git a/tools/gui/gameeditor.py b/tools/gui/gameeditor.py
+new file mode 100644
+index 0000000..19e9d70
+--- /dev/null
++++ b/tools/gui/gameeditor.py
+@@ -0,0 +1,352 @@
++# AndroiX (gaming Phase 3): the "Gaming" page of the Manager: drag and drop key mapping editor.
++# SPDX-License-Identifier: GPL-3.0-or-later
++import copy
++import math
++
++from tools.actions import display, inputctl
++from tools.gui import gamemodel
++from tools.helpers import gameprofiles, inputcfg
++
++CURRENT = "Current mapping"
++ERRORS = (inputcfg.InputError, OSError)
++
++
++class GameEditor:
++    def __init__(self, Adw, GLib, Gtk, window):
++        self.Adw, self.GLib, self.Gtk, self.window = Adw, GLib, Gtk, window
++        self.name, self.selected, self.image = None, None, None      # name None: the mapping in use
++        self.loading, self.dirty, self.grab = False, False, (0, 0)
++        self.full = gamemodel.expand(inputcfg.load()["game"])
++        self.page = Gtk.ScrolledWindow(vexpand=True)
++        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
++        for side in ("top", "bottom", "start", "end"):
++            getattr(box, "set_margin_" + side)(12)
++        self.page.set_child(box)
++
++        self.choice = Gtk.DropDown.new_from_strings([CURRENT])
++        self.choice.set_hexpand(True)
++        self.choice.connect("notify::selected", lambda *a: self.on_choice())
++        box.append(self.line(self.choice, self.button("Save", self.save), self.button("Save as…", self.save_as),
++                             self.button("Apply", self.apply, "suggested-action")))
++        box.append(self.line(self.button("Rename…", self.rename), self.button("Delete…", self.delete),
++                             self.button("Import…", self.import_file), self.button("Export…", self.export),
++                             self.button("Screenshot…", self.pick_image)))
++        self.package = Gtk.Entry(hexpand=True, placeholder_text="Game package, e.g. com.example.game (optional)")
++        self.package.connect("changed", lambda *_: self.changed())
++        box.append(self.package)
++
++        self.area = Gtk.DrawingArea(hexpand=True, vexpand=True)
++        self.area.set_draw_func(self.draw)
++        drag = Gtk.GestureDrag()
++        drag.connect("drag-begin", self.drag_begin)
++        drag.connect("drag-update", self.drag_update)
++        self.area.add_controller(drag)
++        self.frame = Gtk.AspectFrame(ratio=16 / 9, obey_child=False)
++        self.frame.set_size_request(-1, 340)
++        self.frame.set_child(self.area)
++        box.append(self.frame)
++
++        self.keys = Gtk.DropDown.new_from_strings(list(inputcfg.GAME_KEYS))
++        self.label = Gtk.Entry(hexpand=True, placeholder_text="Action of the selected button, e.g. Fire",
++                               max_length=inputcfg.LABEL_MAX)
++        self.label.connect("changed", lambda *_: self.on_label())
++        box.append(self.line(self.keys, self.button("Add button", self.add), self.label,
++                             self.button("Remove", self.remove)))
++
++        stick = Gtk.Box(spacing=6, homogeneous=True)
++        self.move = {}
++        for direction in inputcfg.GAME_MOVE:
++            entry = Gtk.Entry(width_chars=6, tooltip_text="Joystick {}: up to two keys, then Enter".format(direction))
++            entry.connect("activate", lambda e, d=direction: self.on_move(d, e))
++            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
++            column.append(Gtk.Label(label=direction.title()))
++            column.append(entry)
++            stick.append(column)
++            self.move[direction] = entry
++        box.append(stick)
++
++        self.scales = {}
++        for key, title, low, high in (("radius", "Joystick radius", 1, 40), ("sensitivity", "Camera sensitivity", 10, 500),
++                                      ("pointer-speed", "Pointer speed", 10, 500)):
++            scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, 1)
++            scale.set_hexpand(True)
++            scale.set_draw_value(True)
++            scale.connect("value-changed", lambda s, k=key: self.on_scale(k, s))
++            box.append(self.line(Gtk.Label(label=title, xalign=0, width_chars=18), scale))
++            self.scales[key] = scale
++        self.mouse = Gtk.CheckButton(label="Mouse controls the camera")
++        self.mouse.connect("toggled", lambda *_: self.on_mouse())
++        box.append(self.mouse)
++        self.refresh_names()
++        self.show()
++
++    # -- widgets ------------------------------------------------------------------------------
++    def button(self, label, callback, css=None):
++        b = self.Gtk.Button(label=label)
++        if css:
++            b.add_css_class(css)
++        b.connect("clicked", lambda _b: callback())
++        return b
++
++    def line(self, *widgets):
++        box = self.Gtk.Box(spacing=6)
++        for w in widgets:
++            box.append(w)
++        return box
++
++    def show(self):
++        """The widgets from self.full, without counting as edits."""
++        self.loading = True
++        for direction, entry in self.move.items():
++            entry.set_text(" ".join(self.full["move"][direction]))
++        self.scales["radius"].set_value(self.full["joystick"][2])
++        for key in inputcfg.GAME_SPEEDS:
++            self.scales[key].set_value(self.full[key])
++        self.mouse.set_active(self.full["mouse"] == "touch")
++        self.label.set_text(self.full["labels"].get(self.selected, ""))
++        self.label.set_sensitive(self.selected in self.full["keys"])
++        self.loading = False
++        self.area.queue_draw()
++
++    def changed(self):
++        if not self.loading:
++            self.dirty = True
++
++    # -- editing ------------------------------------------------------------------------------
++    def on_label(self):
++        if not self.loading and self.selected in self.full["keys"]:
++            self.full["labels"][self.selected] = self.label.get_text()
++            self.changed()
++            self.area.queue_draw()
++
++    def on_scale(self, key, scale):
++        if self.loading:
++            return
++        value = int(round(scale.get_value()))
++        if key == "radius":
++            self.full["joystick"][2] = value
++        else:
++            self.full[key] = value
++        self.changed()
++        self.area.queue_draw()
++
++    def on_mouse(self):
++        if not self.loading:
++            self.full["mouse"] = "touch" if self.mouse.get_active() else "pointer"
++            self.changed()
++            self.area.queue_draw()
++
++    def on_move(self, direction, entry):
++        try:
++            gamemodel.set_move(self.full, direction, entry.get_text())
++            self.changed()
++        except inputcfg.InputError as e:
++            self.window.toast(str(e))
++        self.show()
++
++    def add(self):
++        name = inputcfg.GAME_KEYS[self.keys.get_selected()]
++        try:
++            gamemodel.add_key(self.full, name)
++        except inputcfg.InputError as e:
++            self.window.toast(str(e))
++            return
++        self.selected = name
++        self.changed()
++        self.show()
++
++    def remove(self):
++        if self.full["keys"].pop(self.selected, None) is None:
++            self.window.toast("Select a button first.")
++            return
++        self.full["labels"].pop(self.selected, None)
++        self.selected = None
++        self.changed()
++        self.show()
++
++    def drag_begin(self, _gesture, x, y):
++        width, height = self.area.get_width(), self.area.get_height()
++        self.selected = gamemodel.hit(self.full, x, y, width, height)
++        for ident, _text, mx, my in gamemodel.markers(self.full):
++            if ident == self.selected:
++                self.grab = (mx * width / 100, my * height / 100)
++        self.show()
++
++    def drag_update(self, _gesture, dx, dy):
++        width, height = self.area.get_width(), self.area.get_height()
++        if self.selected and width and height and (dx or dy):
++            gamemodel.move_to(self.full, self.selected, (self.grab[0] + dx) * 100 / width,
++                              (self.grab[1] + dy) * 100 / height)
++            self.changed()
++            self.area.queue_draw()
++
++    def draw(self, _area, cr, width, height):
++        if self.image:
++            from gi.repository import Gdk
++            cr.save()
++            cr.scale(width / self.image.get_width(), height / self.image.get_height())
++            Gdk.cairo_set_source_pixbuf(cr, self.image, 0, 0)
++            cr.paint()
++            cr.restore()
++        else:
++            cr.set_source_rgb(0.12, 0.13, 0.16)
++            cr.paint()
++        cr.set_font_size(12)
++        for ident, text, x, y in gamemodel.markers(self.full):
++            px, py = x * width / 100, y * height / 100
++            radius = self.full["joystick"][2] * height / 100 if ident == gamemodel.JOYSTICK else 20
++            cr.new_sub_path()
++            cr.arc(px, py, radius, 0, 2 * math.pi)
++            cr.set_source_rgba(0.2, 0.5, 0.9, 0.65 if ident == self.selected else 0.35)
++            cr.fill_preserve()
++            cr.set_source_rgb(1, 1, 1)
++            cr.set_line_width(3 if ident == self.selected else 1)
++            cr.stroke()
++            cr.move_to(px - cr.text_extents(text).width / 2, py + 4)
++            cr.show_text(text)
++
++    # -- profiles -----------------------------------------------------------------------------
++    def refresh_names(self):
++        self.loading = True
++        self.names = [None] + gameprofiles.names()
++        self.choice.set_model(self.Gtk.StringList.new([CURRENT] + self.names[1:]))
++        self.choice.set_selected(self.names.index(self.name) if self.name in self.names else 0)
++        self.loading = False
++
++    def open(self, name):
++        try:
++            data = gameprofiles.read(name) if name else {"game": inputcfg.load()["game"], "package": ""}
++        except ERRORS as e:
++            self.window.toast(str(e))
++            self.refresh_names()
++            return
++        self.name, self.selected = name, None
++        self.full = gamemodel.expand(data["game"])
++        self.loading = True
++        self.package.set_text(data["package"])
++        self.loading = False
++        self.dirty = False
++        self.refresh_names()
++        self.show()
++
++    def on_choice(self):
++        if self.loading:
++            return
++        name = self.names[self.choice.get_selected()]
++        if not self.dirty:
++            self.open(name)
++            return
++        self.refresh_names()                    # stays on the edited profile until confirmed
++        self.window.ask("Discard the changes?", "They have not been saved.", "Discard", lambda: self.open(name))
++
++    def attempt(self, job, done):
++        try:
++            job()
++        except ERRORS as e:
++            self.window.toast(str(e))
++            return False
++        self.window.toast(done)
++        return True
++
++    def store(self, name, overwrite=True):
++        def job():
++            gameprofiles.write(name, gamemodel.compact(self.full), self.package.get_text().strip(), overwrite)
++        if self.attempt(job, "Profile saved."):
++            self.name, self.dirty = name, False
++            self.refresh_names()
++            return True
++        return False
++
++    def save(self):
++        if self.name:
++            self.store(self.name)
++        else:
++            self.save_as()
++
++    def ask_name(self, heading, action, callback):
++        entry = self.window.entry_row("Profile name")
++        dialog = self.window.form(heading, "", action, self.window.rows_box(entry),
++                                  lambda: callback(entry.get_text().strip()))
++        entry.connect("changed", lambda *_: dialog.set_response_enabled("ok", bool(entry.get_text().strip())))
++
++    def save_as(self):
++        self.ask_name("Save as a new profile", "Save", lambda name: self.store(name, overwrite=False))
++
++    def apply(self):
++        if self.name and not self.store(self.name):
++            return
++
++        def job():
++            game = gamemodel.compact(self.full)
++            for message in gameprofiles.apply(game, self.name):
++                if display.running_bridge_pid():
++                    inputctl.send_control(message)
++            self.dirty = False
++        self.attempt(job, "Mapping applied. Ctrl+Alt+G turns game mode on.")
++
++    def rename(self):
++        if not self.name:
++            self.window.toast("Choose a profile first.")
++            return
++
++        def renamed(new):
++            if self.attempt(lambda: gameprofiles.rename(self.name, new), "Renamed."):
++                self.name = new
++                self.refresh_names()
++        self.ask_name("Rename " + self.name, "Rename", renamed)
++
++    def delete(self):
++        if not self.name:
++            self.window.toast("Choose a profile first.")
++            return
++
++        def deleted():
++            if self.attempt(lambda: gameprofiles.delete(self.name), "Deleted."):
++                self.open(None)
++        self.window.ask("Delete profile {}?".format(self.name), "This cannot be undone.", "Delete", deleted)
++
++    def choose(self, title, method, callback):
++        chooser = self.Gtk.FileDialog()
++        chooser.set_title(title)
++        if method == "save":
++            chooser.set_initial_name("{}.json".format(self.name))
++
++        def chosen(dialog, result):
++            try:
++                path = getattr(dialog, method + "_finish")(result).get_path()
++            except self.GLib.Error:
++                return                      # cancelled
++            if path:
++                callback(path)
++        getattr(chooser, method)(self.window.win, None, chosen)
++
++    def import_file(self):
++        def imported(path):
++            new = []
++            if self.attempt(lambda: new.append(gameprofiles.import_file(path)), "Profile imported."):
++                if self.dirty:
++                    self.refresh_names()
++                else:
++                    self.open(new[0])
++        self.choose("Import a game profile", "open", imported)
++
++    def export(self):
++        if not self.name or self.dirty:
++            self.window.toast("Save the profile first.")
++            return
++        self.choose("Export the game profile", "save",
++                    lambda path: self.attempt(lambda: gameprofiles.export(self.name, path), "Exported."))
++
++    def pick_image(self):
++        def picked(path):
++            import gi
++            gi.require_version("GdkPixbuf", "2.0")
++            from gi.repository import GdkPixbuf
++            try:
++                self.image = GdkPixbuf.Pixbuf.new_from_file(path)
++            except self.GLib.Error as e:
++                self.window.toast("Screenshot: {}".format(e.message))
++                return
++            self.frame.set_ratio(self.image.get_width() / self.image.get_height())
++            self.area.queue_draw()
++        self.choose("Screenshot of the game window", "open", picked)
+diff --git a/tools/gui/gamemodel.py b/tools/gui/gamemodel.py
+new file mode 100644
+index 0000000..929d6ec
+--- /dev/null
++++ b/tools/gui/gamemodel.py
+@@ -0,0 +1,88 @@
++# AndroiX (gaming Phase 3): what the key mapping editor edits, without any GTK.
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Positions are percent of the Android window; the joystick radius is percent of its height.
++from tools.helpers import inputcfg
++
++JOYSTICK, LOOK = "joystick", "look"
++
++
++def expand(game):
++    """A stored map (only the differences) as the full map the editor shows."""
++    keys = dict(inputcfg.GAME_DEFAULT_KEYS, **game.get("keys", {}))
++    move = dict(inputcfg.GAME_MOVE, **game.get("move", {}))
++    return {"joystick": list(game.get("joystick", inputcfg.GAME_JOYSTICK)),
++            "look": list(game.get("look", inputcfg.GAME_LOOK)),
++            "keys": {n: list(p) for n, p in keys.items() if p is not None},
++            "move": {d: list(n) for d, n in move.items()},
++            "labels": dict(game.get("labels", {})),
++            "sensitivity": game.get("sensitivity", 100), "pointer-speed": game.get("pointer-speed", 100),
++            "mouse": game.get("mouse", "touch")}
++
++
++def compact(full):
++    base, game = expand({}), {}
++    for key in ("joystick", "look", "sensitivity", "pointer-speed", "mouse"):
++        if full[key] != base[key]:
++            game[key] = full[key]
++    keys = {n: p for n, p in full["keys"].items() if p != base["keys"].get(n)}
++    keys.update({n: None for n in base["keys"] if n not in full["keys"]})
++    move = {d: n for d, n in full["move"].items() if n != base["move"][d]}
++    labels = {n: t for n, t in full["labels"].items() if t and n in full["keys"]}
++    for key, value in (("keys", keys), ("move", move), ("labels", labels)):
++        if value:
++            game[key] = value
++    return game
++
++
++def markers(full):
++    """(id, text, x, y) of everything that can be dragged."""
++    out = [(JOYSTICK, "Move") + tuple(full["joystick"][:2])]
++    if full["mouse"] == "touch":
++        out.append((LOOK, "Camera") + tuple(full["look"]))
++    for name, pos in sorted(full["keys"].items()):
++        label = full["labels"].get(name)
++        short = name.replace("mouse-", "M-")
++        out.append((name, "{} · {}".format(short, label) if label else short) + tuple(pos))
++    return out
++
++
++def move_to(full, ident, x, y):
++    pos = [round(min(100.0, max(0.0, v)), 1) for v in (x, y)]
++    pos = [int(v) if v == int(v) else v for v in pos]
++    if ident == JOYSTICK:
++        full["joystick"][:2] = pos
++    elif ident == LOOK:
++        full["look"] = pos
++    elif ident in full["keys"]:
++        full["keys"][ident] = pos
++
++
++def hit(full, px, py, width, height, radius=22):
++    """The marker nearest to the pixel (px, py), or None. A button wins over the big stick circle."""
++    best, distance = None, None
++    for ident, _text, x, y in markers(full):
++        d = ((x * width / 100 - px) ** 2 + (y * height / 100 - py) ** 2) ** 0.5
++        reach = max(radius, full["joystick"][2] * height / 100) if ident == JOYSTICK else radius
++        d_rank = d + (radius if ident == JOYSTICK else 0)
++        if d <= reach and (distance is None or d_rank < distance):
++            best, distance = ident, d_rank
++    return best
++
++
++def add_key(full, name):
++    if name in full["keys"]:
++        return
++    if any(name in n for n in full["move"].values()):
++        raise inputcfg.InputError("'{}' moves the joystick; take it out of the joystick keys first".format(name))
++    x = 50
++    while [x, 50] in full["keys"].values() and x < 95:
++        x += 5
++    full["keys"][name] = [x, 50]
++
++
++def set_move(full, direction, text):
++    names = inputcfg.check_move(direction, text.replace(",", " ").split())
++    taken = [n for n in names if n in full["keys"]]
++    if taken:
++        raise inputcfg.InputError("'{}' is a button; remove the button first".format(taken[0]))
++    full["move"][direction] = names
 diff --git a/tools/gui/model.py b/tools/gui/model.py
 new file mode 100644
 index 0000000..a91d685
@@ -28670,7 +30609,7 @@ index 0000000..d8f8173
 +    info.pop("min_sdk")
 +    return info
 diff --git a/tools/helpers/arguments.py b/tools/helpers/arguments.py
-index 98b8d9d..5742830 100644
+index 98b8d9d..04d87ac 100644
 --- a/tools/helpers/arguments.py
 +++ b/tools/helpers/arguments.py
 @@ -18,10 +18,10 @@ import tools.config
@@ -28735,8 +30674,8 @@ index 98b8d9d..5742830 100644
 +def arguments_input(subparser):
 +    ret = subparser.add_parser("input", help="keyboard, mouse and hotkey settings; send keys and text",
 +                               description="androix input [status] | set KEY VALUE | hotkey ACTION COMBO | reset | "
-+                                           "key back|home|recents|menu | type TEXT")
-+    ret.add_argument("input_action", nargs="?", choices=["status", "set", "hotkey", "reset", "key", "type"],
++                                           "key back|home|recents|menu | type TEXT | game on|off|toggle|show|map|unmap|joystick|mouse|look|sensitivity|speed|reset|move|profile")
++    ret.add_argument("input_action", nargs="?", choices=["status", "set", "hotkey", "reset", "key", "type", "game"],
 +                     default="status", metavar="ACTION")
 +    ret.add_argument("values", nargs="*", metavar="VALUE")
 +    return ret
@@ -29641,6 +31580,205 @@ index 0000000..ef5671e
 +    with open(path + ".tmp", "w") as f:
 +        json.dump({"action": action}, f)
 +    os.replace(path + ".tmp", path)
+diff --git a/tools/helpers/gameprofiles.py b/tools/helpers/gameprofiles.py
+new file mode 100644
+index 0000000..58c494e
+--- /dev/null
++++ b/tools/helpers/gameprofiles.py
+@@ -0,0 +1,193 @@
++# AndroiX (gaming Phase 3): key mapping profiles, one JSON file each in ~/.config/androix/games/.
++# SPDX-License-Identifier: GPL-3.0-or-later
++import json
++import os
++import tempfile
++
++from tools.helpers import inputcfg
++
++FORMAT = "androix-game-profile"
++SIZE_MAX = 64 * 1024
++BACKUP = "previous-mapping"
++MAPPING = ("joystick", "look", "mouse", "move", "keys", "labels") + inputcfg.GAME_SPEEDS
++
++
++class ProfileError(inputcfg.InputError):
++    pass
++
++
++def folder(environ=None):
++    return os.path.join(os.path.dirname(inputcfg.config_path(environ)), "games")
++
++
++def check_name(name):
++    if not isinstance(name, str) or not 0 < len(name) <= 64 or name != name.strip() or name.startswith(".") \
++            or "/" in name or not name.isprintable():
++        raise ProfileError("a profile name is 1 to 64 characters, without '/' and not starting with '.'")
++    return name
++
++
++def check_package(package):
++    if package and not (isinstance(package, str) and len(package) <= 255
++                        and all(c.isascii() and (c.isalnum() or c in "._") for c in package)):
++        raise ProfileError("bad package name (example: com.example.game)")
++    return package or ""
++
++
++def check_game(game):
++    """Strict (unlike inputcfg.load): a wrong value in an imported file is an error, not silently dropped."""
++    try:
++        out = {}
++        if "joystick" in game:
++            out["joystick"] = inputcfg.check_joystick(game["joystick"])
++        if "look" in game:
++            out["look"] = inputcfg.check_look(game["look"])
++        for name in inputcfg.GAME_SPEEDS:
++            if name in game:
++                out[name] = inputcfg.check_speed(game[name])
++        if "mouse" in game:
++            out["mouse"] = inputcfg.check_mouse(game["mouse"])
++        for key, check in (("keys", inputcfg.check_game_key), ("move", inputcfg.check_move),
++                           ("labels", inputcfg.check_label)):
++            if key in game:
++                out[key] = {n: check(n, v) for n, v in game[key].items()}
++        return out
++    except (TypeError, AttributeError):
++        raise ProfileError("the file is not a valid key map")
++
++
++def mapping(game):
++    return {k: v for k, v in game.items() if k in MAPPING and v != {}}
++
++
++def _path(name, environ=None):
++    return os.path.join(folder(environ), check_name(name) + ".json")
++
++
++def names(environ=None):
++    try:
++        files = os.listdir(folder(environ))
++    except OSError:
++        return []
++    return sorted((f[:-5] for f in files if f.endswith(".json") and not f.startswith(".")), key=str.lower)
++
++
++def _parse(path):
++    try:
++        with open(path, "rb") as f:
++            raw = f.read(SIZE_MAX + 1)
++        data = json.loads(raw.decode("utf-8")) if len(raw) <= SIZE_MAX else None
++    except OSError as e:
++        raise ProfileError("cannot read {}: {}".format(path, e.strerror))
++    except (ValueError, RecursionError):
++        data = None
++    if not isinstance(data, dict) or data.get("format") != FORMAT or data.get("version") != 1:
++        raise ProfileError("{} is not an AndroiX game profile".format(path))
++    return {"name": data.get("name"), "package": check_package(data.get("package")),
++            "game": check_game(data.get("game"))}
++
++
++def _dump(path, name, package, game):
++    directory = os.path.dirname(os.path.abspath(path))
++    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".profile.")
++    try:
++        with os.fdopen(fd, "w") as f:
++            json.dump({"format": FORMAT, "version": 1, "name": name, "package": package, "game": game}, f,
++                      indent=2, sort_keys=True)
++        os.replace(tmp, path)
++    finally:
++        if os.path.exists(tmp):
++            os.unlink(tmp)
++
++
++def read(name, environ=None):
++    if not os.path.exists(_path(name, environ)):
++        raise ProfileError("no profile '{}'".format(name))
++    return dict(_parse(_path(name, environ)), name=name)
++
++
++def for_package(package, environ=None):
++    for name in names(environ):
++        try:
++            if package and read(name, environ)["package"] == package:
++                return name
++        except inputcfg.InputError:
++            continue
++    return None
++
++
++def write(name, game, package="", overwrite=True, environ=None):
++    """A package belongs to one profile: saving it here takes it from the others."""
++    path, package = _path(name, environ), check_package(package)
++    game = check_game(mapping(game))
++    if not overwrite and os.path.exists(path):
++        raise ProfileError("profile '{}' already exists".format(name))
++    os.makedirs(folder(environ), exist_ok=True)
++    owner = for_package(package, environ)
++    while owner and owner != name:
++        _dump(_path(owner, environ), owner, "", read(owner, environ)["game"])
++        owner = for_package(package, environ)
++    _dump(path, name, package, game)
++
++
++def _set_active(old, new, environ=None):
++    cfg = inputcfg.load(environ)
++    if cfg["game"].get("profile") == old:
++        cfg["game"]["profile"] = new
++        if new is None:
++            del cfg["game"]["profile"]
++        inputcfg.save(cfg, environ)
++
++
++def rename(old, new, environ=None):
++    data = read(old, environ)
++    if os.path.exists(_path(new, environ)):
++        raise ProfileError("profile '{}' already exists".format(new))
++    _dump(_path(new, environ), new, data["package"], data["game"])
++    os.unlink(_path(old, environ))
++    _set_active(old, new, environ)
++
++
++def delete(name, environ=None):
++    read_path = _path(name, environ)
++    if not os.path.exists(read_path):
++        raise ProfileError("no profile '{}'".format(name))
++    os.unlink(read_path)
++    _set_active(name, None, environ)
++
++
++def export(name, path, environ=None):
++    data = read(name, environ)
++    try:
++        _dump(path, name, data["package"], data["game"])
++    except OSError as e:
++        raise ProfileError("cannot write {}: {}".format(path, e.strerror))
++
++
++def import_file(path, name=None, environ=None):
++    """Never overwrites: a taken name gets a number, a taken package stays where it is."""
++    data = _parse(path)
++    base = check_name(name or data["name"])
++    new, n = base, 2
++    while os.path.exists(_path(new, environ)):
++        new, n = "{} {}".format(base[:60], n), n + 1
++    write(new, data["game"], "" if for_package(data["package"], environ) else data["package"], environ=environ)
++    return new
++
++
++def apply(game, name=None, environ=None):
++    """Makes `game` the mapping in use. Returns the messages for a running bridge.
++    A mapping that is not stored in any profile is kept as 'previous-mapping' first."""
++    cfg = inputcfg.load(environ)
++    old, active = mapping(cfg["game"]), cfg["game"].get("profile")
++    game = check_game(mapping(game))
++    if old and old != game and active != name:
++        try:
++            stored = read(active, environ)["game"] if active else None
++        except inputcfg.InputError:
++            stored = None
++        if stored != old:
++            write(BACKUP, old, environ=environ)
++    cfg["game"] = dict(game, profile=name) if name else game
++    inputcfg.save(cfg, environ)
++    return ["set game-map default"] + ["set {} {}".format(*p) for p in inputcfg.game_settings(game)]
 diff --git a/tools/helpers/gpu.py b/tools/helpers/gpu.py
 index 92190ab..1da1c83 100644
 --- a/tools/helpers/gpu.py
@@ -29682,10 +31820,10 @@ index 36bd09b..94a588e 100644
  
 diff --git a/tools/helpers/inputcfg.py b/tools/helpers/inputcfg.py
 new file mode 100644
-index 0000000..5d84293
+index 0000000..a13a25c
 --- /dev/null
 +++ b/tools/helpers/inputcfg.py
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,218 @@
 +# AndroiX (Phase 6): input preferences -- pure helpers (~/.config/androix/input.json).
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +import json
@@ -29702,12 +31840,110 @@ index 0000000..5d84293
 +}
 +DEFAULTS = {"keyboard": "auto", "pointer": "mouse", "right-click": "secondary", "paste": "auto"}
 +HOTKEYS = {"back": "alt+Left", "home": "alt+Home", "recents": "alt+Up", "menu": "alt+Down",
-+           "fullscreen": "F11", "release-pointer": "ctrl+alt+p"}
++           "fullscreen": "F11", "release-pointer": "ctrl+alt+p", "game-mode": "ctrl+alt+g"}
 +_COMBO = re.compile(r"^(?:none|(?:(?:ctrl|alt|shift|super)\+)*[A-Za-z0-9_]+)$", re.IGNORECASE)
 +
 +
 +class InputError(ValueError):
 +    pass
++
++
++# Game mode (positions and radius in percent of the window). Names and defaults: bridge/src/gamemap.c
++GAME_KEYS = tuple("abcdefghijklmnopqrstuvwxyz0123456789") + (
++    "space", "enter", "tab", "backspace", "shift", "ctrl", "up", "down", "left", "right",
++    "mouse-left", "mouse-right", "mouse-middle")
++GAME_JOYSTICK = (18, 72, 14)
++GAME_DEFAULT_KEYS = {"space": (88, 72), "shift": (76, 86), "ctrl": (90, 89), "enter": (93, 50),
++                     "e": (77, 58), "r": (82, 42), "f": (69, 72), "q": (66, 56),
++                     "mouse-left": (87, 60), "mouse-right": (94, 34), "mouse-middle": (72, 40)}
++GAME_LOOK = (62, 30)
++GAME_MICE = ("touch", "pointer")
++GAME_SPEEDS = ("sensitivity", "pointer-speed")     # percent, 100 = one to one
++
++
++def _percent(values, count):
++    try:
++        nums = [float(v) for v in values]
++    except (TypeError, ValueError):
++        raise InputError("positions are numbers from 0 to 100")
++    if len(nums) != count or not all(0 <= n <= 100 for n in nums):
++        raise InputError("positions are numbers from 0 to 100")
++    return [int(n) if n == int(n) else round(n, 2) for n in nums]
++
++
++def check_joystick(values):
++    nums = _percent(values, 3)
++    if nums[2] < 1:
++        raise InputError("the joystick radius is at least 1")
++    return nums
++
++
++def check_game_key(name, values):
++    """values None: the key is removed from the map."""
++    if name not in GAME_KEYS:
++        raise InputError("unknown key '{}' (a-z, 0-9, {})".format(name, ", ".join(GAME_KEYS[36:])))
++    return None if values is None else _percent(values, 2)
++
++
++def check_look(values):
++    return _percent(values, 2)
++
++
++def check_speed(value):
++    try:
++        n = float(value)
++    except (TypeError, ValueError):
++        n = 0.0
++    if not 10 <= n <= 500:
++        raise InputError("sensitivity and speed are numbers from 10 to 500")
++    return int(n) if n == int(n) else round(n, 2)
++
++
++def check_mouse(value):
++    if value not in GAME_MICE:
++        raise InputError("the game mouse is touch or pointer")
++    return value
++
++
++GAME_MOVE = {"up": ("w", "up"), "left": ("a", "left"), "down": ("s", "down"), "right": ("d", "right")}
++LABEL_MAX = 32
++
++
++def check_move(direction, names):
++    """names: up to two keys that push the joystick this way; [] = none."""
++    if direction not in GAME_MOVE:
++        raise InputError("the direction is up, left, down or right")
++    names = [n.lower() if isinstance(n, str) else n for n in names]
++    if len(names) > 2 or not all(n in GAME_KEYS and not n.startswith("mouse-") for n in names):
++        raise InputError("a direction takes at most two keyboard keys")
++    return names
++
++
++def check_label(name, text):
++    if name not in GAME_KEYS or not isinstance(text, str) or len(text) > LABEL_MAX or not text.isprintable():
++        raise InputError("a button name is at most {} characters".format(LABEL_MAX))
++    return text
++
++
++def game_settings(game):
++    """(setting, value) pairs of the bridge for everything in a game map that is not the default."""
++    pairs = []
++    if "joystick" in game:
++        pairs.append(("game-joystick", _csv(game["joystick"])))
++    if "look" in game:
++        pairs.append(("game-look", _csv(game["look"])))
++    for name in GAME_SPEEDS + ("mouse",):
++        if name in game:
++            pairs.append(("game-" + name, str(game[name])))
++    for direction, names in sorted(game.get("move", {}).items()):
++        pairs.append(("game-move", "{}={}".format(direction, ",".join(names) or "none")))
++    for name, pos in sorted(game.get("keys", {}).items()):
++        pairs.append(("game-key", "{}={}".format(name, "none" if pos is None else _csv(pos))))
++    return pairs
++
++
++def _csv(nums):
++    return ",".join(str(n) for n in nums)
 +
 +
 +def config_path(environ=None):
@@ -29733,7 +31969,7 @@ index 0000000..5d84293
 +
 +def load(environ=None):
 +    """The saved preferences over the defaults. Broken files and values are ignored."""
-+    cfg = dict(DEFAULTS, hotkeys={})
++    cfg = dict(DEFAULTS, hotkeys={}, game={})
 +    try:
 +        with open(config_path(environ)) as f:
 +            data = json.load(f)
@@ -29746,6 +31982,24 @@ index 0000000..5d84293
 +                for action, combo in value.items():
 +                    check_hotkey(action, combo)
 +                    cfg["hotkeys"][action] = combo
++            elif key == "game":
++                if "joystick" in value:
++                    cfg["game"]["joystick"] = check_joystick(value["joystick"])
++                if "look" in value:
++                    cfg["game"]["look"] = check_look(value["look"])
++                for name in GAME_SPEEDS:
++                    if name in value:
++                        cfg["game"][name] = check_speed(value[name])
++                if "mouse" in value:
++                    cfg["game"]["mouse"] = check_mouse(value["mouse"])
++                for name, pos in value.get("keys", {}).items():
++                    cfg["game"].setdefault("keys", {})[name] = check_game_key(name, pos)
++                for direction, names in value.get("move", {}).items():
++                    cfg["game"].setdefault("move", {})[direction] = check_move(direction, names)
++                for name, text in value.get("labels", {}).items():
++                    cfg["game"].setdefault("labels", {})[name] = check_label(name, text)
++                if isinstance(value.get("profile"), str):
++                    cfg["game"]["profile"] = value["profile"]
 +            else:
 +                check(key, value)
 +                cfg[key] = value
@@ -29760,6 +32014,8 @@ index 0000000..5d84293
 +    data = {k: v for k, v in cfg.items() if k in DEFAULTS and v != DEFAULTS[k]}
 +    if cfg.get("hotkeys"):
 +        data["hotkeys"] = cfg["hotkeys"]
++    if cfg.get("game"):
++        data["game"] = cfg["game"]
 +    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".input.json.")
 +    try:
 +        with os.fdopen(fd, "w") as f:
@@ -29783,6 +32039,8 @@ index 0000000..5d84293
 +            args += ["--" + key, cfg[key]]
 +    for action, combo in sorted(cfg.get("hotkeys", {}).items()):
 +        args += ["--hotkey", "{}={}".format(action, combo)]
++    for key, value in game_settings(cfg.get("game") or {}):
++        args += ["--" + key, value]
 +    return args
 diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
 index 594623e..43389e7 100644

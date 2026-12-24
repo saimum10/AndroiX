@@ -132,6 +132,38 @@ sudo androix usb deny 1a86:7523
 - Bridge dropped ফাইল `PATH`-এর `androix`-কে দেয়; source tree থেকে চালালে `ANDROIX_DROP_HANDLER=/path/waydroid.py` সেট করুন।
 - **Untested:** আসল Android image ও আসল USB hardware-এ কিছুই চালানো হয়নি।
 
+## Gaming input — Phase 1: Keyboard ও WASD (নতুন prompt)
+Game mode চালু থাকলে mapped key-গুলো Android-এ key হিসেবে না গিয়ে **touch** হিসেবে যায়। ডিফল্টে বন্ধ, তাই সাধারণ typing আগের মতোই।
+
+```bash
+androix input game on            # off | toggle; অথবা window-তে Ctrl+Alt+G
+androix input game               # বর্তমান key map
+androix input game joystick 18 72 14   # X Y radius (window-এর %; radius উচ্চতার %)
+androix input game map m 50 40   # M চাপলে (50%, 40%) জায়গায় touch
+androix input game unmap q
+androix input game reset
+```
+- WASD ও Arrow key: একটি virtual joystick (diagonal সহ; বিপরীত key একে অন্যকে বাতিল করে)।
+- ডিফল্ট button (X%, Y%): Space 88,72; Shift 76,86; Ctrl 90,89; Enter 93,50; E 77,58; R 82,42; F 69,72; Q 66,56। গেমভেদে position মিলিয়ে নিতে হবে (visual editor: Phase 3)।
+- একসঙ্গে joystick + ৮টি button। Key ছাড়লে, window focus হারালে বা game mode বন্ধ করলে সব touch ছেড়ে দেওয়া হয়।
+- Alt/Super shortcut ও unmapped key আগের মতো কাজ করে। গেমের chat-এ লিখতে game mode বন্ধ করুন।
+- **Untested:** আসল Android image ও গেমে চালানো হয়নি।
+
+### Phase 2: Mouse ও Camera
+Game mode চালু হলে cursor capture হয়: mouse নাড়ালে camera drag (touch), click গুলো game button।
+
+- ছাড়া: `Esc` বা `Ctrl+Alt+P`; আবার capture: `Ctrl+Alt+P`। ছাড়া অবস্থায় mouse সাধারণ mouse (গেমের menu-তে click করা যায়)।
+- ডিফল্ট: Left 87,60; Right 94,34; Middle 72,40; camera শুরু 62,30। বদলাতে `androix input game map mouse-left X Y`।
+
+```bash
+androix input game look 62 30        # camera drag কোথা থেকে শুরু হবে
+androix input game sensitivity 150   # 10..500
+androix input game speed 80          # pointer lock করা app-এ mouse speed, 10..500
+androix input game mouse pointer     # camera touch বন্ধ, mouse সাধারণ mouse (ডিফল্ট touch)
+```
+- Camera finger zone-এর প্রান্তে পৌঁছালে তুলে আবার শুরুর জায়গায় বসে; mouse 300ms স্থির থাকলে ওঠে।
+- Capture অবস্থায় scroll wheel ও side button কিছু করে না। Alt+Tab কাজ না করলে আগে `Esc`।
+
 ## ব্যবহার (Phase 6: ইনপুট)
 ```bash
 androix input                        # সেটিং ও hotkey
@@ -244,3 +276,27 @@ Repo-র **রুটে** (`Makefile`-এর পাশে) `icon.png` নাম�
 - `apt purge`: `/var/lib/waydroid` (images, profiles, overlay) মুছে যায়। `~/.local/share/waydroid` (Android user data) ও `~/AndroiX-backups` থাকে। Waydroid installed/config-files থাকলে বা কিছু mount থাকলে কিছুই মোছা হয় না।
 - Desktop mode login-এ চালু করতে: `systemctl --user enable androix-desktop.service`
 - `.deb` যে Python version-এ build হয়, সেই version ছাড়া install হবে না (bundled gbinder)।
+
+## Gaming input — Phase 3: Key Mapping Editor
+
+`androix manager` → **Gaming** ট্যাব:
+1. **Screenshot…** দিয়ে গেম window-এর screenshot (title bar ছাড়া) পেছনে বসান।
+2. Joystick, Camera ও button টেনে জায়গামতো রাখুন। Button যোগ/বাদ, action-এর নাম (যেমন Fire), joystick-এর key (লিখে Enter), radius ও sensitivity বদলানো যায়।
+3. **Save as…** দিয়ে profile বানান, package name দিন, **Apply** করুন। খেলার সময় `Ctrl+Alt+G`।
+
+```bash
+androix input game move up i                       # joystick-এর key (সর্বোচ্চ ২টি)
+androix input game profile save pubg com.example.game
+androix input game profile list | use NAME | rename OLD NEW | delete NAME
+androix input game profile export NAME file.json | import file.json
+```
+- Package দেওয়া profile `androix app launch PACKAGE` (desktop icon থেকেও, যদি সেটি এই command চালায়) করলে নিজে থেকে apply হয়। Android-এর ভেতর থেকে app খুললে বা window বদলালে হয় না।
+- যে game-এর profile নেই, সেটিতে আগের mapping থেকে যায়।
+- Profile বদলানোর সময় unsaved mapping থাকলে `previous-mapping` নামে রাখা হয়।
+- **Untested:** GTK editor আসল desktop-এ এবং mapping আসল Android গেমে চালানো হয়নি।
+
+## Gaming input — Phase 4: Multi-touch ও স্থিতিশীলতা
+- একসঙ্গে সর্বোচ্চ: camera + joystick + ৮টি button। বাড়তি চাপা button কোনো finger খালি হলে touch পায়।
+- X event এখন প্রতি loop-এর পরেও দেখা হয়, তাই key release XCB-র queue-তে আটকে থাকে না। Latency মাপা হয়নি।
+- Keyboard-only, mouse-only ও combined random stress test: `bridge/test/test-gamemap.c`।
+- হাতে করার test ও গেম compatibility: `docs/GAMING_TEST.md`। **আসল Android ও গেমে চালানো হয়নি।**

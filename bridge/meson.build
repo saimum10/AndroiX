@@ -77,7 +77,7 @@ bridge_args = ['-DANDROIX_BRIDGE_VERSION="' + meson.project_version() + '"']
 winmap_lib = static_library('androix-winmap', ['src/winmap.c', 'src/png.c'],
   include_directories : bridge_inc, dependencies : [zlib])
 
-inputmap_lib = static_library('androix-inputmap', 'src/inputmap.c', include_directories : bridge_inc,
+inputmap_lib = static_library('androix-inputmap', ['src/inputmap.c', 'src/gamemap.c'], include_directories : bridge_inc,
   dependencies : xkb_deps)
 
 executable('androix-bridge',
@@ -138,3 +138,7 @@ test('winmap', test_winmap)
 test_inputmap = executable('test-inputmap', 'test/test-inputmap.c',
   include_directories : bridge_inc, link_with : inputmap_lib, dependencies : xkb_deps)
 test('inputmap', test_inputmap)
+
+# Gaming input: keys -> virtual touches (pure code)
+test('gamemap', executable('test-gamemap', ['test/test-gamemap.c', 'src/gamemap.c'], include_directories : bridge_inc,
+  dependencies : meson.get_compiler('c').find_library('m', required : false)))

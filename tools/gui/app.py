@@ -29,6 +29,7 @@ def make_application(Adw, Gio, GLib, Gtk):
     """The classes are built here so that the module can be imported without GTK."""
     from tools.actions import desktopctl
     from tools.gui import model
+    from tools.gui.gameeditor import GameEditor
     from tools.helpers import clipcfg, desktop, dropcfg
 
     def button(label, callback, css=None):
@@ -70,6 +71,7 @@ def make_application(Adw, Gio, GLib, Gtk):
                     ("status", "Status", "computer-symbolic", self.status_page()),
                     ("apps", "Apps", "view-app-grid-symbolic", self.apps_page()),
                     ("devices", "Devices", "drive-removable-media-symbolic", self.devices_page()),
+                    ("gaming", "Gaming", "input-gaming-symbolic", GameEditor(Adw, GLib, Gtk, self).page),
                     ("profiles", "Profiles", "system-users-symbolic", self.profiles_page()),
                     ("log", "Log", "text-x-generic-symbolic", self.log_page())):
                 self.stack.add_titled_with_icon(page, name, title, icon)

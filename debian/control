@@ -11,6 +11,7 @@ Standards-Version: 4.7.0
 Package: androix
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, ${python3:Depends}, ${androix:PythonABI}, lxc, python3-gi,
+ python3-gi-cairo,
  gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, python3-dbus, dbus, polkitd, iptables, dnsmasq-base,
  e2fsprogs, kmod, iproute2, xdg-utils, pulseaudio-utils, ca-certificates, pipewire-pulse | pulseaudio
 Conflicts: waydroid

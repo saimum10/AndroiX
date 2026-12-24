@@ -11,6 +11,8 @@ import tools.helpers.ipc
 from tools.interfaces import IPlatform
 from tools.interfaces import IStatusBarService
 import dbus
+from tools.actions import inputctl
+from tools.helpers import gameprofiles, inputcfg
 
 def install(args):
     try:
@@ -75,11 +77,24 @@ def maybeLaunchLater(args, launchNow):
         if tools.actions.runtime.start(start_args) == 0:
             launchNow()
 
+
+def apply_game_profile(package):
+    """A game with its own key mapping profile gets it when it is launched. Never stops the launch."""
+    try:
+        name = gameprofiles.for_package(package)
+        if name and inputcfg.load()["game"].get("profile") != name:
+            for message in gameprofiles.apply(gameprofiles.read(name)["game"], name):
+                inputctl.send_control(message)
+    except (OSError, ValueError) as e:
+        logging.warning("game profile: {}".format(e))
+
+
 def launch(args):
     def justLaunch():
         platformService = IPlatform.get_service(args)
         if platformService:
             platformService.setprop("waydroid.active_apps", args.PACKAGE)
+            apply_game_profile(args.PACKAGE)
             platformService.launchApp(args.PACKAGE)
             multiwin = platformService.getprop(
                 "persist.waydroid.multi_windows", "false")

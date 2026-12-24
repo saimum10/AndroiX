@@ -95,6 +95,14 @@ struct input {
 	uint32_t buttons;                         /* bit n: X button n was delivered as pressed */
 	bool touch_down;
 
+	/* game mode: mapped keys are virtual fingers (gamemap.c), never keys */
+	bool game_on;
+	struct game_state game;
+	struct xwin *game_win;
+	struct wl_resource *game_surface[GAME_FINGERS];
+	bool look;                                /* the capture drags the camera (game mode) */
+	struct wl_event_source *look_timer;       /* lifts the camera finger when the mouse rests */
+
 	bool captured, capture_released, warp_pending, cap_fresh;
 	struct xwin *cap_win;
 	int cap_cx, cap_cy, cap_x, cap_y;
@@ -127,8 +135,16 @@ struct input {
 static void pump(struct input *in);
 static void capture_update(struct input *in);
 static void kbd_sync(struct input *in);
+static void game_release(struct input *in);
+static void game_set(struct input *in, bool on);
+static void game_send(void *data, int id, enum game_phase phase, double fx, double fy);
+static void release_buttons(struct input *in);
+static void pointer_leave(struct input *in);
+static int look_timer_cb(void *data);
 
 static uint32_t next_serial(struct input *in) { return wl_display_next_serial(in->display); }
+
+#define LOOK_IDLE_MS 300
 
 #define for_client_res(r, list, surface) \
 	wl_resource_for_each(r, list) \
@@ -660,6 +676,7 @@ static void kbd_sync(struct input *in)
 
 	if (s == in->kbd_surface)
 		return;
+	game_release(in);
 	queue_clear(in);              /* typing meant for one app must not end up in another */
 	if (in->kbd_surface) {
 		release_keys(in);
@@ -705,6 +722,11 @@ static bool has_lock(struct input *in, struct wl_resource *surface)
 	return false;
 }
 
+static bool look_wanted(const struct input *in)
+{
+	return in->game_on && !in->cfg.game.mouse_pointer;
+}
+
 static bool run_hotkey(struct input *in, int action)
 {
 	switch (action) {
@@ -718,15 +740,35 @@ static bool run_hotkey(struct input *in, int action)
 		x11_window_set_fullscreen(in->focus, !in->focus->fullscreen);
 		break;
 	case HK_RELEASE:
-		if (!has_lock(in, surface_of(in, in->focus, NULL)))
+		if (!look_wanted(in) && !has_lock(in, surface_of(in, in->focus, NULL)))
 			return false;           /* nothing captured: the key belongs to the app */
-		in->capture_released = !in->capture_released;
+		in->capture_released = in->captured;
 		capture_update(in);
+		break;
+	case HK_GAME:
+		game_set(in, !in->game_on);
 		break;
 	default:
 		return false;
 	}
 	return true;
+}
+
+/* true: the key was turned into touch input */
+static bool game_take(struct input *in, const xcb_key_press_event_t *e, bool press)
+{
+	struct xwin *w = in->focus;
+	uint32_t code;
+
+	if (!in->game_on || e->detail <= 8 || !w || w->width <= 0 || w->height <= 0)
+		return false;
+	code = e->detail - 8u;
+	/* Alt/Super combinations are shortcuts; a key Android already holds as a key stays one */
+	if (press && code < GAME_KEY_LIMIT && !in->game.held[code] &&
+	    ((e->state & (HK_ALT | HK_SUPER)) || in->down[code]))
+		return false;
+	in->game_win = w;
+	return game_key(&in->game, &in->cfg.game, code, press, (double)w->height / w->width, game_send, in);
 }
 
 /* a key press or release that no hotkey and no input method has taken */
@@ -777,6 +819,15 @@ static void key_event(struct input *in, xcb_key_press_event_t *e)
 		in->swallow[e->detail] = 0;
 		return;
 	}
+	/* game mode: Escape gives the mouse back; the app does not see that press */
+	if (press && in->game_on && in->captured && e->detail == KEY_ESC + 8) {
+		in->capture_released = true;
+		capture_update(in);
+		in->swallow[e->detail] = 1;
+		return;
+	}
+	if (game_take(in, e, press))
+		return;
 	if (in->cfg.kbd == KBD_AUTO && ime_key(in->ime, e))
 		return;                       /* comes back through ime_forward / ime_commit */
 	plain_key(in, e);
@@ -947,6 +998,83 @@ static bool pointer_at(struct input *in, struct xwin *w, int x, int y, int rx, i
 	return true;
 }
 
+/* ---- virtual touches (game mode) -------------------------------------------------------- */
+/* Like locate(), for a finger that is not the mouse: a finger that is down stays on its surface. */
+static struct wl_resource *game_locate(struct input *in, struct xwin *w, double fx, double fy,
+                                       struct wl_resource *held, wl_fixed_t *lx, wl_fixed_t *ly)
+{
+	int scale = 1, ox, oy, x = (int)(fx * w->width), y = (int)(fy * w->height);
+	struct wl_resource *s = surface_of(in, w, &scale);
+	double gx, gy, zoom;
+
+	if (!s)
+		return NULL;
+	if (!in->host.to_display || !in->host.to_display(in->host.data, w, x, y, &gx, &gy, &zoom)) {
+		*lx = coord(x, w->width, scale);
+		*ly = coord(y, w->height, scale);
+		return held ? held : s;
+	}
+	s = held ? held : in->host.layer_at(in->host.data, w, gx, gy);
+	if (!s)
+		return NULL;
+	in->host.origin(in->host.data, s, &ox, &oy);
+	*lx = wl_fixed_from_double(gx > ox ? gx - ox : 0);
+	*ly = wl_fixed_from_double(gy > oy ? gy - oy : 0);
+	return s;
+}
+
+static void game_send(void *data, int id, enum game_phase phase, double fx, double fy)
+{
+	struct input *in = data;
+	struct wl_resource *s = in->game_surface[id], *r;
+	wl_fixed_t lx = 0, ly = 0;
+
+	if (phase == GAME_DOWN)
+		s = in->game_surface[id] = game_locate(in, in->game_win, fx, fy, NULL, &lx, &ly);
+	else if (phase == GAME_MOTION && s && !game_locate(in, in->game_win, fx, fy, s, &lx, &ly))
+		return;
+	if (!s)
+		return;
+	for_client_res(r, &in->touches, s) {
+		if (phase == GAME_DOWN)
+			wl_touch_send_down(r, next_serial(in), now_ms(), s, id, lx, ly);
+		else if (phase == GAME_MOTION)
+			wl_touch_send_motion(r, now_ms(), id, lx, ly);
+		else
+			wl_touch_send_up(r, next_serial(in), now_ms(), id);
+		wl_touch_send_frame(r);
+	}
+	if (phase == GAME_UP)
+		in->game_surface[id] = NULL;
+}
+
+static int look_timer_cb(void *data)
+{
+	struct input *in = data;
+
+	game_look_end(&in->game, game_send, in);
+	return 0;
+}
+
+static void game_release(struct input *in)
+{
+	game_release_all(&in->game, game_send, in);
+}
+
+static void game_set(struct input *in, bool on)
+{
+	if (on == in->game_on)
+		return;
+	if (on)
+		release_keys(in);         /* nothing stays down as a key while its release becomes a touch */
+	else
+		game_release(in);
+	in->game_on = on;
+	LOGI("game mode %s", on ? "on" : "off");
+	in->capture_released = false;
+	capture_update(in);
+}
+
 static void touch_send(struct input *in, int phase /* 0 down, 1 motion, 2 up */, struct xwin *w, int x, int y,
                        int rx, int ry)
 {
@@ -1027,8 +1155,19 @@ static void capture_end(struct input *in)
 	xcb_ungrab_pointer(in->x->conn, XCB_CURRENT_TIME);
 	in->captured = false;
 	in->warp_pending = false;
-	wl_resource_for_each(r, &in->locks)
-		zwp_locked_pointer_v1_send_unlocked(r);
+	if (in->look) {
+		static const uint32_t mouse[] = { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE };
+		unsigned int i;
+
+		/* the mouse lets go; keys that are held (walking) stay */
+		for (i = 0; i < sizeof(mouse) / sizeof(mouse[0]); i++)
+			game_key(&in->game, &in->cfg.game, mouse[i], false, 1.0, game_send, in);
+		game_look_end(&in->game, game_send, in);
+		in->look = false;
+	} else {
+		wl_resource_for_each(r, &in->locks)
+			zwp_locked_pointer_v1_send_unlocked(r);
+	}
 	in->cap_win = NULL;
 	LOGI("pointer capture ended");
 }
@@ -1036,10 +1175,11 @@ static void capture_end(struct input *in)
 static void capture_update(struct input *in)
 {
 	struct wl_resource *s = surface_of(in, in->focus, NULL), *r;
-	bool want = in->focus && !in->capture_released && has_lock(in, s);
+	bool look = look_wanted(in) && s;
+	bool want = in->focus && !in->capture_released && (look || has_lock(in, s));
 	xcb_grab_pointer_reply_t *g;
 
-	if (in->captured && (!want || in->cap_win != in->focus))
+	if (in->captured && (!want || in->cap_win != in->focus || in->look != look))
 		capture_end(in);
 	if (!want || in->captured)
 		return;
@@ -1061,6 +1201,15 @@ static void capture_update(struct input *in)
 	in->cap_cy = in->focus->height / 2;
 	in->cap_x = in->cap_cx;
 	in->cap_y = in->cap_cy;
+	in->look = look;
+	if (look) {
+		release_buttons(in);
+		pointer_leave(in);              /* no Android mouse cursor in the game */
+		in->game_win = in->focus;
+		warp_center(in);
+		LOGI("pointer captured for the camera (Escape or the release-pointer hotkey frees it)");
+		return;
+	}
 	pointer_at(in, in->focus, in->cap_cx, in->cap_cy, 0, 0, true);
 	warp_center(in);
 	wl_resource_for_each(r, &in->locks)
@@ -1090,10 +1239,20 @@ static void captured_motion(struct input *in, const xcb_motion_notify_event_t *e
 	in->cap_y = e->event_y;
 	if ((!dx && !dy) || !s)
 		return;
-	for_client_res(r, &in->relptrs, s)
-		zwp_relative_pointer_v1_send_relative_motion(r, (uint32_t)(us >> 32), (uint32_t)us, wl_fixed_from_int(dx),
-		                                             wl_fixed_from_int(dy), wl_fixed_from_int(dx),
-		                                             wl_fixed_from_int(dy));
+	if (in->look) {
+		if (in->cap_win->width > 0 && in->cap_win->height > 0) {
+			in->game_win = in->cap_win;
+			game_look(&in->game, &in->cfg.game, (double)dx / in->cap_win->width, (double)dy / in->cap_win->height,
+			          game_send, in);
+			wl_event_source_timer_update(in->look_timer, LOOK_IDLE_MS);
+		}
+	} else {
+		wl_fixed_t fx = wl_fixed_from_double(dx * (double)in->cfg.game.pointer_speed);
+		wl_fixed_t fy = wl_fixed_from_double(dy * (double)in->cfg.game.pointer_speed);
+
+		for_client_res(r, &in->relptrs, s)
+			zwp_relative_pointer_v1_send_relative_motion(r, (uint32_t)(us >> 32), (uint32_t)us, fx, fy, fx, fy);
+	}
 	if (!in->warp_pending)
 		warp_center(in);
 }
@@ -1117,7 +1276,22 @@ static void button_event(struct input *in, const xcb_button_press_event_t *e, bo
 
 	if (!w)
 		return;
-	if (press && !in->captured && w == in->focus && has_lock(in, surface_of(in, w, NULL))) {
+	if (in->captured && in->look) {           /* camera capture: the buttons are game actions */
+		uint32_t code = e->detail == 1 ? BTN_LEFT : e->detail == 2 ? BTN_MIDDLE : e->detail == 3 ? BTN_RIGHT : 0;
+
+		in->game_win = in->cap_win;
+		if (code && in->cap_win->width > 0)
+			game_key(&in->game, &in->cfg.game, code, press, (double)in->cap_win->height / in->cap_win->width,
+			         game_send, in);
+		return;
+	}
+	/* a grab that failed (title bar click) is retried; after Escape a click is an ordinary click */
+	if (press && !in->captured && w == in->focus && look_wanted(in) && !in->capture_released) {
+		capture_update(in);
+		if (in->captured)
+			return;
+	}
+	if (press && !in->captured && w == in->focus && !look_wanted(in) && has_lock(in, surface_of(in, w, NULL))) {
 		in->capture_released = false;
 		capture_update(in);
 		if (in->captured)
@@ -1239,6 +1413,7 @@ bool input_x_event(struct input *in, xcb_generic_event_t *ev)
 			return false;
 		if (e->mode == XCB_NOTIFY_MODE_GRAB) {
 			release_keys(in);        /* a window manager shortcut: nothing may stay stuck */
+			game_release(in);
 			release_buttons(in);
 		} else if (e->mode != XCB_NOTIFY_MODE_UNGRAB) {
 			if (type == XCB_FOCUS_IN) {
@@ -1248,6 +1423,7 @@ bool input_x_event(struct input *in, xcb_generic_event_t *ev)
 			} else if (in->focus == w) {
 				in->focus = NULL;
 				release_buttons(in);
+				game_release(in);
 				ime_focus(in->ime, XCB_NONE);
 			}
 			memset(in->swallow, 0, sizeof(in->swallow));
@@ -1492,12 +1668,21 @@ static void command(struct input *in, char *cmd)
 		if (val)
 			*val++ = '\0';
 		release_buttons(in);
-		if (input_cfg_set(&in->cfg, arg, val, err, sizeof(err)) != 0) {
+		game_release(in);
+		if (!strcmp(arg, "game") && val) {
+			if (!strcmp(val, "on") || !strcmp(val, "off"))
+				game_set(in, val[1] == 'n');
+			else if (!strcmp(val, "toggle"))
+				game_set(in, !in->game_on);
+			else
+				LOGW("control: game (on|off|toggle)");
+		} else if (input_cfg_set(&in->cfg, arg, val, err, sizeof(err)) != 0) {
 			LOGW("control: %s", err);
 		} else {
 			LOGI("input setting %s = %s", arg, val);
 			clipsync_set_mode(in->clip, in->cfg.clip);
 		}
+		capture_update(in);
 	} else if ((!strcmp(cmd, "key") || !strcmp(cmd, "type")) && arg) {
 		in->remote = true;
 		kbd_sync(in);
@@ -1595,7 +1780,8 @@ struct input *input_create(struct wl_display *d, struct x11 *x, const struct opt
 	wl_list_init(&in->queue);
 	in->timer = wl_event_loop_add_timer(wl_display_get_event_loop(d), timer_cb, in);
 	in->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	if (!in->timer || !in->xkb)
+	in->look_timer = wl_event_loop_add_timer(wl_display_get_event_loop(d), look_timer_cb, in);
+	if (!in->timer || !in->look_timer || !in->xkb)
 		goto fail;
 	if (xkb_x11_setup_xkb_extension(c, XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSION,
 	                                XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS, &major, &minor, &xkb_event, NULL)) {
@@ -1684,6 +1870,8 @@ void input_destroy(struct input *in)
 		wl_event_source_remove(in->ctl_src);
 	if (in->timer)
 		wl_event_source_remove(in->timer);
+	if (in->look_timer)
+		wl_event_source_remove(in->look_timer);
 	if (in->ctl_fd >= 0) {
 		close(in->ctl_fd);
 		unlink(in->ctl_path);
@@ -1705,6 +1893,18 @@ void input_surface_gone(struct input *in, struct wl_resource *s)
 
 	if (!in || !s)
 		return;
+	{
+		bool used = in->kbd_surface == s;
+		int i;
+
+		for (i = 0; i < GAME_FINGERS; i++)
+			if (in->game_surface[i] == s) {
+				in->game_surface[i] = NULL;      /* nothing is sent to a dead surface */
+				used = true;
+			}
+		if (used)
+			game_release(in);
+	}
 	if (in->kbd_surface == s) {
 		in->kbd_surface = NULL;
 		queue_clear(in);
@@ -1732,6 +1932,10 @@ void input_window_gone(struct input *in, struct xwin *w)
 {
 	if (!in || !w)
 		return;
+	if (in->game_win == w) {
+		game_release(in);
+		in->game_win = NULL;
+	}
 	if (in->cap_win == w)
 		capture_end(in);
 	if (in->focus == w)
@@ -1759,8 +1963,9 @@ void input_write_json(const struct input *in, FILE *f)
 	clipsync_counts(in->clip, &to_android, &to_host);
 	fprintf(f, "{\"keyboard\": \"%s\", \"pointer\": \"%s\", \"ime\": %s, \"captured\": %s, \"keys\": %lu, "
 	           "\"buttons\": %lu, \"texts\": %lu, \"texts_failed\": %lu, \"clipboard\": \"%s\", "
-	           "\"clip_to_android\": %lu, \"clip_to_host\": %lu}",
+	           "\"clip_to_android\": %lu, \"clip_to_host\": %lu, \"game\": %s}",
 	        in->cfg.kbd == KBD_RAW ? "raw" : "auto", in->cfg.ptr == PTR_TOUCH ? "touch" : "mouse",
 	        ime_ready(in->ime) ? "true" : "false", in->captured ? "true" : "false", in->n_keys, in->n_buttons,
-	        in->n_texts, in->n_text_failed, clip_names[in->cfg.clip], to_android, to_host);
+	        in->n_texts, in->n_text_failed, clip_names[in->cfg.clip], to_android, to_host,
+	        in->game_on ? "true" : "false");
 }

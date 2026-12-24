@@ -41,7 +41,14 @@ static void usage(FILE *out)
 	"  --right-click WHAT   secondary (default) | back\n"
 	"  --paste HOW          how composed text reaches Android: auto (default) | wayland | x11\n"
 	"  --clipboard DIR      both (default) | to-android | to-host | off (text only)\n"
-	"  --hotkey ACT=COMBO   back, home, recents, menu, fullscreen, release-pointer; 'none' disables\n"
+	"  --hotkey ACT=COMBO   back, home, recents, menu, fullscreen, release-pointer, game-mode; 'none' disables\n"
+	"  --game-joystick X,Y,R   game mode: centre and radius of the WASD stick, percent of the window\n"
+	"  --game-key NAME=X,Y     game mode: a key taps here (percent); NAME=none removes it\n"
+	"  --game-move DIR=KEYS    joystick keys, e.g. up=i or left=a,left\n"
+	"  --game-look X,Y         game mode: where the camera drag starts (percent)\n"
+	"  --game-sensitivity N    game mode: camera speed, 10..500 percent\n"
+	"  --game-pointer-speed N  mouse speed for apps that lock the pointer, 10..500 percent\n"
+	"  --game-mouse MODE       game mode: touch (mouse drags the camera) | pointer (stays a mouse)\n"
 	"  --dpi N              DPI reported to clients (default: Xft.dpi, else screen size, else 96)\n"
 	"  --scale N            wl_output scale (default 1; Android handles density itself)\n"
 	"  --refresh HZ         frame pacing; 'auto' follows the display (default), 0 = unpaced\n"
@@ -91,7 +98,8 @@ enum {
 	OPT_SOCKET = 256, OPT_DISPLAY, OPT_SIZE, OPT_FULLSCREEN, OPT_NO_SHOW, OPT_TITLE, OPT_DPI, OPT_SCALE,
 	OPT_REFRESH, OPT_PRESENT, OPT_FULL_FRAME, OPT_STATS_FILE, OPT_STATS_INTERVAL, OPT_RUN_FOR, OPT_WIRE,
 	OPT_PROBE, OPT_MODE, OPT_ICON_DIR, OPT_VERSION, OPT_HELP,
-	OPT_KEYBOARD, OPT_POINTER, OPT_RIGHT, OPT_PASTE, OPT_CLIPBOARD, OPT_HOTKEY,
+	OPT_KEYBOARD, OPT_POINTER, OPT_RIGHT, OPT_PASTE, OPT_CLIPBOARD, OPT_HOTKEY, OPT_GAME_JOY, OPT_GAME_KEY,
+	OPT_GAME_LOOK, OPT_GAME_SENS, OPT_GAME_SPEED, OPT_GAME_MOUSE, OPT_GAME_MOVE,
 	OPT_GPU_NODE, OPT_NO_DMABUF, OPT_PROBE_GPU,
 };
 
@@ -120,6 +128,13 @@ static const struct option long_opts[] = {
 	{ "paste", required_argument, 0, OPT_PASTE },
 	{ "clipboard", required_argument, 0, OPT_CLIPBOARD },
 	{ "hotkey", required_argument, 0, OPT_HOTKEY },
+	{ "game-joystick", required_argument, 0, OPT_GAME_JOY },
+	{ "game-key", required_argument, 0, OPT_GAME_KEY },
+	{ "game-look", required_argument, 0, OPT_GAME_LOOK },
+	{ "game-sensitivity", required_argument, 0, OPT_GAME_SENS },
+	{ "game-pointer-speed", required_argument, 0, OPT_GAME_SPEED },
+	{ "game-mouse", required_argument, 0, OPT_GAME_MOUSE },
+	{ "game-move", required_argument, 0, OPT_GAME_MOVE },
 	{ "gpu-node", required_argument, 0, OPT_GPU_NODE },
 	{ "no-dmabuf", no_argument, 0, OPT_NO_DMABUF },
 	{ "probe-gpu", no_argument, 0, OPT_PROBE_GPU },
@@ -264,8 +279,11 @@ int main(int argc, char **argv)
 			break;
 		case OPT_ICON_DIR: o.icon_dir = optarg; break;
 		case OPT_KEYBOARD: case OPT_POINTER: case OPT_RIGHT: case OPT_PASTE: case OPT_CLIPBOARD:
-		case OPT_HOTKEY: {
-			static const char *const key[] = { "keyboard", "pointer", "right-click", "paste", "clipboard", "hotkey" };
+		case OPT_HOTKEY: case OPT_GAME_JOY: case OPT_GAME_KEY:
+		case OPT_GAME_LOOK: case OPT_GAME_SENS: case OPT_GAME_SPEED: case OPT_GAME_MOUSE: case OPT_GAME_MOVE: {
+			static const char *const key[] = { "keyboard", "pointer", "right-click", "paste", "clipboard", "hotkey",
+			                                   "game-joystick", "game-key", "game-look",
+			                                   "game-sensitivity", "game-pointer-speed", "game-mouse", "game-move" };
 			char err[128];
 
 			if (input_cfg_set(&o.input, key[c - OPT_KEYBOARD], optarg, err, sizeof(err)) != 0) {

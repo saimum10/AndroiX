@@ -10,13 +10,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gamemap.h"
+
 enum kbd_mode { KBD_AUTO = 0, KBD_RAW };               /* auto: host IME / Unicode layouts are honoured */
 enum ptr_mode { PTR_MOUSE = 0, PTR_TOUCH };            /* touch: the left button is a finger */
 enum paste_mode { PASTE_AUTO = 0, PASTE_WAYLAND, PASTE_X11 };
 /* Phase 7: which way the clipboard crosses between Android and X11 */
 enum clip_mode { CLIP_BOTH = 0, CLIP_TO_ANDROID, CLIP_TO_HOST, CLIP_OFF };
 
-enum hk_action { HK_BACK, HK_HOME, HK_RECENTS, HK_MENU, HK_FULLSCREEN, HK_RELEASE, HK_COUNT };
+enum hk_action { HK_BACK, HK_HOME, HK_RECENTS, HK_MENU, HK_FULLSCREEN, HK_RELEASE, HK_GAME, HK_COUNT };
 
 /* modifier bits of a hotkey, same values as the X core state mask */
 #define HK_SHIFT 0x01u
@@ -34,10 +36,12 @@ struct input_cfg {
 	bool right_is_back;
 	enum clip_mode clip;
 	struct hotkey hk[HK_COUNT];
+	struct game_cfg game;                   /* keys -> touches while game mode is on */
 };
 
 void input_cfg_defaults(struct input_cfg *c);
-/* key: "keyboard", "pointer", "right-click", "paste", "clipboard", "hotkey" (value "ACTION=COMBO" or "ACTION=none").
+/* key: "keyboard", "pointer", "right-click", "paste", "clipboard", "game-joystick", "game-key", "game-map" (value "default"),
+ * "game-look", "game-sensitivity", "game-pointer-speed", "game-mouse", "hotkey" (value "ACTION=COMBO" or "ACTION=none").
  * 0 = ok, -1 = rejected (the configuration is unchanged, err says why). */
 int input_cfg_set(struct input_cfg *c, const char *key, const char *value, char *err, size_t errlen);
 int hotkey_parse(const char *s, struct hotkey *out);

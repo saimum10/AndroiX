@@ -21,7 +21,7 @@
 # Environment (for tests): ANDROIX_OS_RELEASE, ANDROIX_APT_CACHE.
 set -euo pipefail
 
-RUNTIME_PKGS=(lxc xdg-utils python3 python3-dbus python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 dbus polkitd pipewire-pulse
+RUNTIME_PKGS=(lxc xdg-utils python3 python3-dbus python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 dbus polkitd pipewire-pulse
               iptables dnsmasq-base kmod iproute2 libx11-6 pulseaudio-utils ca-certificates)
 GBINDER_PKGS=(python3-gbinder libgbinder1)
 BUILD_PKGS=(build-essential meson ninja-build pkg-config patch unzip zip python3-pip
@@ -29,7 +29,7 @@ BUILD_PKGS=(build-essential meson ninja-build pkg-config patch unzip zip python3
 BRIDGE_PKGS=(libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libxcb-shm0-dev
              libxcb-randr0-dev libxcb-keysyms1-dev zlib1g-dev
              libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-imdkit-dev libgbm-dev)
-GUI_PKGS=(gir1.2-gtk-4.0 gir1.2-adw-1)
+GUI_PKGS=(python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1)
 PYLIBS_DIR=/usr/lib/androix/pylibs
 
 die()  { echo "error: $*" >&2; exit 1; }

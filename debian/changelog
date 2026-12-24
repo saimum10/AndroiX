@@ -1,3 +1,17 @@
+androix (0.17.0) trixie; urgency=medium
+
+  * Gaming input, Phase 2: mouse camera control, mouse button mapping,
+    sensitivity and pointer speed, Escape releases the captured cursor.
+
+ -- Sohan <sohan@localhost>  Tue, 29 Dec 2026 12:00:00 +0600
+
+androix (0.16.0) trixie; urgency=medium
+
+  * Gaming input, Phase 1: keyboard to touch (WASD/arrow joystick, key buttons),
+    "androix input game", game mode hotkey Ctrl+Alt+G.
+
+ -- Sohan <sohan@localhost>  Mon, 28 Dec 2026 12:00:00 +0600
+
 androix (0.15.0) trixie; urgency=medium
 
   * Install split APK packages (.apks, .xapk, .apkm), with OBB game data and progress.

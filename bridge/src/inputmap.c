@@ -7,14 +7,15 @@
 #include <strings.h>
 #include <xkbcommon/xkbcommon.h>
 
-static const char *const hk_names[HK_COUNT] = { "back", "home", "recents", "menu", "fullscreen", "release-pointer" };
+static const char *const hk_names[HK_COUNT] = { "back", "home", "recents", "menu", "fullscreen", "release-pointer", "game-mode" };
 
 void input_cfg_defaults(struct input_cfg *c)
 {
-	static const char *const def[HK_COUNT] = { "alt+Left", "alt+Home", "alt+Up", "alt+Down", "F11", "ctrl+alt+p" };
+	static const char *const def[HK_COUNT] = { "alt+Left", "alt+Home", "alt+Up", "alt+Down", "F11", "ctrl+alt+p", "ctrl+alt+g" };
 	int i;
 
 	memset(c, 0, sizeof(*c));
+	game_cfg_defaults(&c->game);
 	for (i = 0; i < HK_COUNT; i++)
 		hotkey_parse(def[i], &c->hk[i]);
 }
@@ -102,6 +103,23 @@ int input_cfg_set(struct input_cfg *c, const char *key, const char *value, char 
 		else if (!strcmp(value, "to-host")) c->clip = CLIP_TO_HOST;
 		else if (!strcmp(value, "off")) c->clip = CLIP_OFF;
 		else return fail(err, errlen, "clipboard (both|to-android|to-host|off)", value);
+	} else if (!strcmp(key, "game-joystick")) {
+		if (game_cfg_set_joystick(&c->game, value) != 0)
+			return fail(err, errlen, "joystick (X,Y,RADIUS in percent)", value);
+	} else if (!strcmp(key, "game-key")) {
+		if (game_cfg_set_key(&c->game, value) != 0)
+			return fail(err, errlen, "game key (NAME=X,Y or NAME=none)", value);
+	} else if (!strcmp(key, "game-look") || !strcmp(key, "game-sensitivity") ||
+	           !strcmp(key, "game-pointer-speed") || !strcmp(key, "game-mouse")) {
+		if (game_cfg_set_mouse(&c->game, key + strlen("game-"), value) != 0)
+			return fail(err, errlen, key, value);
+	} else if (!strcmp(key, "game-move")) {
+		if (game_cfg_set_move(&c->game, value) != 0)
+			return fail(err, errlen, "joystick keys (up|left|down|right=KEY[,KEY])", value);
+	} else if (!strcmp(key, "game-map")) {
+		if (strcmp(value, "default"))
+			return fail(err, errlen, "game map (default)", value);
+		game_cfg_defaults(&c->game);
 	} else if (!strcmp(key, "hotkey")) {
 		const char *eq = strchr(value, '=');
 		struct hotkey h;

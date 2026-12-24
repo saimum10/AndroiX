@@ -2552,6 +2552,11 @@ static int x_cb(int fd, uint32_t mask, void *data)
 	}
 	process_fences(b);
 	flush_config(b);
+	/* reading those replies may have queued more input: take it now, not at the next wakeup */
+	if (x11_dispatch(&b->x, &h) < 0) {
+		b->exit_code = 1;
+		wl_display_terminate(b->display);
+	}
 	return 0;
 }
 
@@ -2788,6 +2793,10 @@ struct bridge *bridge_create(const struct options *o)
 	}
 	b->tick_src = wl_event_loop_add_fd(b->loop, b->tick_fd, WL_EVENT_READABLE, tick_cb, b);
 	b->x_src = wl_event_loop_add_fd(b->loop, b->x.fd, WL_EVENT_READABLE, x_cb, b);
+	/* Waiting for a reply elsewhere (frame fences, the pointer grab) moves events into XCB's own queue,
+	 * where the fd does not show them: a key release could wait there. Look after every dispatch too. */
+	if (b->x_src)
+		wl_event_source_check(b->x_src);
 	b->stats_src = wl_event_loop_add_timer(b->loop, stats_cb, b);
 	if (!b->tick_src || !b->x_src || !b->stats_src) {
 		LOGE("cannot create event sources");

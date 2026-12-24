@@ -82,8 +82,8 @@ def arguments_windows(subparser):
 def arguments_input(subparser):
     ret = subparser.add_parser("input", help="keyboard, mouse and hotkey settings; send keys and text",
                                description="androix input [status] | set KEY VALUE | hotkey ACTION COMBO | reset | "
-                                           "key back|home|recents|menu | type TEXT")
-    ret.add_argument("input_action", nargs="?", choices=["status", "set", "hotkey", "reset", "key", "type"],
+                                           "key back|home|recents|menu | type TEXT | game on|off|toggle|show|map|unmap|joystick|mouse|look|sensitivity|speed|reset|move|profile")
+    ret.add_argument("input_action", nargs="?", choices=["status", "set", "hotkey", "reset", "key", "type", "game"],
                      default="status", metavar="ACTION")
     ret.add_argument("values", nargs="*", metavar="VALUE")
     return ret
