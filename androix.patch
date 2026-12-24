@@ -15946,10 +15946,10 @@ index 0000000..d08fd0e
 +    unittest.main()
 diff --git a/tests/test_bridge.py b/tests/test_bridge.py
 new file mode 100644
-index 0000000..d7635ff
+index 0000000..926b267
 --- /dev/null
 +++ b/tests/test_bridge.py
-@@ -0,0 +1,834 @@
+@@ -0,0 +1,833 @@
 +"""androix-bridge (Phase 4 + Phase 5, C): built with meson exactly like `make bridge`, then exercised on a private
 +Xvfb with androix-test-client as a stand-in for Android.
 +
@@ -15957,6 +15957,7 @@ index 0000000..d7635ff
 +(.github/workflows/androix-build.yml). What this proves: the bridge speaks wl_shm/xdg-shell to a real
 +Wayland client, puts the right pixels into a real X11 window, follows resizes, and shuts down cleanly.
 +It proves nothing about the Android image."""
++import atexit
 +import json
 +import os
 +import fcntl
@@ -15999,6 +16000,9 @@ index 0000000..d7635ff
 +        if cls.dir:
 +            return cls.dir
 +        cls.tmp = tempfile.TemporaryDirectory(prefix="androix-bridge-build-")
++        # Other test modules use this build too, so it lives until the whole run ends. A tearDownModule here
++        # would delete it after the first module and leave cls.dir pointing at nothing.
++        atexit.register(cls.tmp.cleanup)
 +        d = Path(cls.tmp.name) / "build"
 +        for cmd in (["meson", "setup", str(d), str(ROOT / "bridge"), "--prefix=/usr"], ["ninja", "-C", str(d)]):
 +            r = subprocess.run(cmd, capture_output=True, text=True)
@@ -16006,11 +16010,6 @@ index 0000000..d7635ff
 +                raise AssertionError("{} failed:\n{}\n{}".format(cmd[0], r.stdout[-3000:], r.stderr[-3000:]))
 +        cls.dir = d
 +        return d
-+
-+
-+def tearDownModule():
-+    if Build.tmp:
-+        Build.tmp.cleanup()
 +
 +
 +@unittest.skipUnless(CAN_BUILD, "meson/ninja/gcc or the wayland/xcb development packages are missing")
@@ -21677,7 +21676,7 @@ index 0000000..62352b2
 +    unittest.main()
 diff --git a/tests/test_subsurface.py b/tests/test_subsurface.py
 new file mode 100644
-index 0000000..918d9e8
+index 0000000..5bddbac
 --- /dev/null
 +++ b/tests/test_subsurface.py
 @@ -0,0 +1,154 @@
@@ -21692,7 +21691,7 @@ index 0000000..918d9e8
 +import time
 +import unittest
 +
-+from test_bridge import CAN_X, Build, have, read_xwd, start_xvfb, tearDownModule  # noqa: F401
++from test_bridge import CAN_X, Build, have, read_xwd, start_xvfb
 +
 +
 +@unittest.skipUnless(CAN_X and have("openbox", "xdotool"), "Xvfb, openbox, xdotool or build tools are missing")

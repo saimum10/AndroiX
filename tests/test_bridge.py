@@ -5,6 +5,7 @@ Skipped (never failed) when the build dependencies or Xvfb are missing; CI insta
 (.github/workflows/androix-build.yml). What this proves: the bridge speaks wl_shm/xdg-shell to a real
 Wayland client, puts the right pixels into a real X11 window, follows resizes, and shuts down cleanly.
 It proves nothing about the Android image."""
+import atexit
 import json
 import os
 import fcntl
@@ -47,6 +48,9 @@ class Build:
         if cls.dir:
             return cls.dir
         cls.tmp = tempfile.TemporaryDirectory(prefix="androix-bridge-build-")
+        # Other test modules use this build too, so it lives until the whole run ends. A tearDownModule here
+        # would delete it after the first module and leave cls.dir pointing at nothing.
+        atexit.register(cls.tmp.cleanup)
         d = Path(cls.tmp.name) / "build"
         for cmd in (["meson", "setup", str(d), str(ROOT / "bridge"), "--prefix=/usr"], ["ninja", "-C", str(d)]):
             r = subprocess.run(cmd, capture_output=True, text=True)
@@ -54,11 +58,6 @@ class Build:
                 raise AssertionError("{} failed:\n{}\n{}".format(cmd[0], r.stdout[-3000:], r.stderr[-3000:]))
         cls.dir = d
         return d
-
-
-def tearDownModule():
-    if Build.tmp:
-        Build.tmp.cleanup()
 
 
 @unittest.skipUnless(CAN_BUILD, "meson/ninja/gcc or the wayland/xcb development packages are missing")

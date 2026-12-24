@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 
-from test_bridge import CAN_X, Build, have, read_xwd, start_xvfb, tearDownModule  # noqa: F401
+from test_bridge import CAN_X, Build, have, read_xwd, start_xvfb
 
 
 @unittest.skipUnless(CAN_X and have("openbox", "xdotool"), "Xvfb, openbox, xdotool or build tools are missing")
