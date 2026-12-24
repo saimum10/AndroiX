@@ -17,12 +17,13 @@ import dbus
 
 import tools.helpers.ipc
 from tools.actions import app_manager, display, runtime
-from tools.helpers import apkinfo, pm
+from tools.helpers import apkinfo, bundle, pm
 from tools.interfaces import IPlatform
 
 OK, FAIL, NOT_RUNNING = runtime.EXIT_OK, runtime.EXIT_FAIL, runtime.EXIT_NOT_RUNNING
 APK_MIME = "application/vnd.android.package-archive"
 APK_DESKTOP = "androix.app.install.desktop"
+BUNDLE_MIMES = ["application/x-androix-" + e[1:] for e in bundle.EXTENSIONS]
 
 HINTS = {
     "INSTALL_FAILED_VERSION_DOWNGRADE": "The installed version is newer. Remove it first (its data is deleted).",
@@ -142,6 +143,84 @@ def wait_for(check, timeout=60.0, now=time.monotonic, sleep=time.sleep):
         sleep(1.0)
 
 
+def install_splits(apks, progress):
+    """One session: Android installs every part or none."""
+    total = sum(os.path.getsize(path) for _, path, _ in apks)
+    session = _reply("InstallBegin", dbus.Int64(total))
+    try:
+        sent = 0
+        for number, (name, path, split) in enumerate(apks, 1):
+            progress("Progress: {}% - part {}/{} ({})".format(100 * sent // total, number, len(apks), split or "base"))
+            with open(path, "rb") as f:
+                _reply("InstallWrite", dbus.types.UnixFd(f.fileno()), dbus.Int32(session), name)
+            sent += os.path.getsize(path)
+        progress("Progress: 100% - Android is installing...")
+        _reply("InstallCommit", dbus.Int32(session))
+    except BaseException:
+        with suppress(Exception):
+            _reply("InstallAbandon", dbus.Int32(session))
+        raise
+
+
+def install_obb(path, package, name):
+    with open(path, "rb") as f:
+        _reply("ImportObb", dbus.types.UnixFd(f.fileno()), package, name)
+
+
+def install_bundle(args, path, out=print, update_only=False, autostart=True):
+    """.apks / .xapk / .apkm. Returns (exit code, one-line result for a notification)."""
+    def fail(text, code=FAIL):
+        out("Error: " + text)
+        return code, text
+
+    note = [0]          # the id of the progress notification, so that it is replaced, not repeated
+
+    def progress(text):
+        out(text)
+        with suppress(OSError):
+            sys.stdout.flush()      # the Manager reads this through a pipe
+        if getattr(args, "notify_progress", False):
+            note[0] = notify("Installing " + os.path.basename(path), text, note[0]) or 0
+
+    rc = ensure_ready(args, out, autostart)
+    if rc != OK:
+        return rc, "AndroiX is not running"
+    label = os.path.basename(path)
+    try:
+        device = package_op("device")
+        progress("Reading " + label + "...")
+        with bundle.opened(path, device) as pkg:
+            label = "{} {}".format(pkg.package, pkg.version_name or pkg.version_code or "")
+            before = installed_info(pkg.package)
+            if update_only and not before:
+                return fail("{} is not installed; use: androix app install".format(pkg.package))
+            progress("{} {} ({} APKs)...".format("Updating" if before else "Installing", label, len(pkg.apks)))
+            if pkg.skipped:
+                out("Not needed on this device: " + ", ".join(pkg.skipped))
+            if len(pkg.apks) == 1:
+                install_file(pkg.apks[0][1])
+            else:
+                install_splits(pkg.apks, progress)
+            done = "{} {}".format("Updated" if before else "Installed", label)
+            for name, source in pkg.obbs:
+                progress("Copying game data " + name + "...")
+                try:
+                    install_obb(source, pkg.package, name)
+                except (OpError, Unavailable, dbus.DBusException, OSError) as e:
+                    return fail("{}, but its game data ({}) could not be copied: {}".format(done, name, e))
+    except apkinfo.ApkError as e:
+        return fail("{}: {}".format(os.path.basename(path), e))
+    except Unavailable as e:
+        return fail("split APKs need the current container service ({}). Run: "
+                    "sudo systemctl restart androix-container".format(e))
+    except OpError as e:
+        return fail("could not install {}: {}".format(label, explain(e)))
+    except (dbus.DBusException, OSError) as e:
+        return fail(str(e))
+    out(done)
+    return OK, done
+
+
 # --------------------------------------------------------------------------------------
 # install / update / remove / clear
 # --------------------------------------------------------------------------------------
@@ -153,6 +232,8 @@ def install_apk(args, path, out=print, update_only=False, autostart=True):
 
     path = os.path.abspath(path)
     try:
+        if bundle.is_bundle(path):
+            return install_bundle(args, path, out, update_only, autostart)
         apk = apkinfo.read_apk(path)
     except apkinfo.ApkError as e:
         return fail("{}: {}".format(os.path.basename(path), e))
@@ -393,13 +474,14 @@ def launcher_command(args, out=print):
 # --------------------------------------------------------------------------------------
 # .apk "Open with" (desktop entry: no terminal, so the result is a notification)
 # --------------------------------------------------------------------------------------
-def notify(summary, body=""):
+def notify(summary, body="", replaces=0):
     try:
         bus = dbus.SessionBus()
         iface = dbus.Interface(bus.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications"),
                                "org.freedesktop.Notifications")
-        iface.Notify("AndroiX", dbus.UInt32(0), "androix", summary, body, dbus.Array([], signature="s"),
-                     dbus.Dictionary({"desktop-entry": "AndroiX"}, signature="sv"), -1)
+        return int(iface.Notify("AndroiX", dbus.UInt32(replaces), "androix", summary, body,
+                                dbus.Array([], signature="s"),
+                                dbus.Dictionary({"desktop-entry": "AndroiX"}, signature="sv"), -1))
     except dbus.DBusException as e:
         logging.debug("notification failed: %s", e)
 
@@ -410,6 +492,7 @@ def open_apks(args, out=print, initialized=True):
         out('AndroiX is not initialized, run "androix init"')
         return FAIL
     rc = OK
+    args.notify_progress = True
     for path in args.FILES:
         notify("Installing app", os.path.basename(path))
         try:
@@ -424,14 +507,14 @@ def open_apks(args, out=print, initialized=True):
 
 def set_default_handler(args, out=print, run=subprocess.run):
     try:
-        r = run(["xdg-mime", "default", APK_DESKTOP, APK_MIME])
+        r = run(["xdg-mime", "default", APK_DESKTOP, APK_MIME] + BUNDLE_MIMES)
     except OSError as e:
         out("Error: cannot run xdg-mime: {}".format(e))
         return FAIL
     if r.returncode != 0:
         out("Error: xdg-mime failed ({}).".format(r.returncode))
         return FAIL
-    out("AndroiX now opens .apk files.")
+    out("AndroiX now opens .apk, .apks, .xapk and .apkm files.")
     return OK
 
 

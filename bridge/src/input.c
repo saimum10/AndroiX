@@ -86,6 +86,8 @@ struct input {
 	struct xwin *focus, *last_focus;
 	bool remote;                              /* a control command types without X focus */
 	struct wl_resource *kbd_surface, *ptr_surface, *touch_surface;
+	double last_gx, last_gy, press_gx, press_gy;   /* composed windows, display coordinates */
+	int press_rx, press_ry;
 	struct xwin *ptr_win;
 	uint8_t down[256];                        /* evdev keys held, as far as the typing goes */
 	uint8_t sent[256];                        /* evdev keys held, as Android has been told */
@@ -871,11 +873,57 @@ static void pointer_leave(struct input *in)
 	in->ptr_win = NULL;
 }
 
-/* gives the pointer to the window's surface and (unless enter_only) reports the position */
-static bool pointer_at(struct input *in, struct xwin *w, int x, int y, bool enter_only)
+/* Where a pointer or finger at window pixel (x,y) goes: the surface and the position on it.
+ * In a composed window that is a layer. While a button is down the surface is kept, and the position
+ * is tracked by screen movement: Android may move its window (caption drag) and the X window follows,
+ * which would otherwise feed back into the window-relative coordinates. */
+static struct wl_resource *locate(struct input *in, struct xwin *w, int x, int y, int rx, int ry,
+                                  struct wl_resource *held, wl_fixed_t *lx, wl_fixed_t *ly)
 {
-	int scale;
-	struct wl_resource *s = surface_of(in, w, &scale), *r;
+	int scale = 1, ox, oy;
+	struct wl_resource *s = surface_of(in, w, &scale);
+	double gx, gy, zoom;
+
+	if (!s)
+		return NULL;
+	if (!in->host.to_display || !in->host.to_display(in->host.data, w, x, y, &gx, &gy, &zoom)) {
+		*lx = coord(x, w->width, scale);
+		*ly = coord(y, w->height, scale);
+		return held ? held : s;
+	}
+	if (held) {
+		gx = in->press_gx + (rx - in->press_rx) / zoom;
+		gy = in->press_gy + (ry - in->press_ry) / zoom;
+		s = held;
+	} else {
+		s = in->host.layer_at(in->host.data, w, gx, gy);
+		if (!s)
+			return NULL;
+	}
+	if (gx < 0) gx = 0;
+	if (gy < 0) gy = 0;
+	in->last_gx = gx;
+	in->last_gy = gy;
+	in->host.origin(in->host.data, s, &ox, &oy);
+	*lx = wl_fixed_from_double(gx - ox);
+	*ly = wl_fixed_from_double(gy - oy);
+	return s;
+}
+
+static void press_anchor(struct input *in, int rx, int ry)
+{
+	in->press_gx = in->last_gx;
+	in->press_gy = in->last_gy;
+	in->press_rx = rx;
+	in->press_ry = ry;
+}
+
+/* gives the pointer to the window's surface and (unless enter_only) reports the position */
+static bool pointer_at(struct input *in, struct xwin *w, int x, int y, int rx, int ry, bool enter_only)
+{
+	struct wl_resource *held = in->buttons && !in->touch_down && in->ptr_win == w ? in->ptr_surface : NULL;
+	wl_fixed_t lx, ly;
+	struct wl_resource *s = locate(in, w, x, y, rx, ry, held, &lx, &ly), *r;
 	bool entered = false;
 
 	if (!s)
@@ -885,7 +933,7 @@ static bool pointer_at(struct input *in, struct xwin *w, int x, int y, bool ente
 		in->ptr_surface = s;
 		in->ptr_win = w;
 		for_client_res(r, &in->pointers, s) {
-			wl_pointer_send_enter(r, next_serial(in), s, coord(x, w->width, scale), coord(y, w->height, scale));
+			wl_pointer_send_enter(r, next_serial(in), s, lx, ly);
 			frame_pointer(r);
 		}
 		entered = true;
@@ -893,27 +941,31 @@ static bool pointer_at(struct input *in, struct xwin *w, int x, int y, bool ente
 	if (enter_only && !entered)
 		return true;
 	for_client_res(r, &in->pointers, s) {
-		wl_pointer_send_motion(r, now_ms(), coord(x, w->width, scale), coord(y, w->height, scale));
+		wl_pointer_send_motion(r, now_ms(), lx, ly);
 		frame_pointer(r);
 	}
 	return true;
 }
 
-static void touch_send(struct input *in, int phase /* 0 down, 1 motion, 2 up */, struct xwin *w, int x, int y)
+static void touch_send(struct input *in, int phase /* 0 down, 1 motion, 2 up */, struct xwin *w, int x, int y,
+                       int rx, int ry)
 {
-	int scale;
-	struct wl_resource *s = surface_of(in, w, &scale), *r;
+	wl_fixed_t lx = 0, ly = 0;
+	struct wl_resource *s = NULL, *r;
 
-	if (phase == 0)
-		in->touch_surface = s;
-	if (!in->touch_surface || (phase != 2 && s != in->touch_surface))
+	if (phase == 0) {
+		s = in->touch_surface = locate(in, w, x, y, rx, ry, NULL, &lx, &ly);
+		press_anchor(in, rx, ry);
+	} else if (phase == 1 && in->touch_surface) {
+		s = locate(in, w, x, y, rx, ry, in->touch_surface, &lx, &ly);
+	}
+	if (!in->touch_surface || (phase != 2 && !s))
 		return;
 	for_client_res(r, &in->touches, in->touch_surface) {
 		if (phase == 0)
-			wl_touch_send_down(r, next_serial(in), now_ms(), s, 0, coord(x, w->width, scale),
-			                   coord(y, w->height, scale));
+			wl_touch_send_down(r, next_serial(in), now_ms(), s, 0, lx, ly);
 		else if (phase == 1)
-			wl_touch_send_motion(r, now_ms(), 0, coord(x, w->width, scale), coord(y, w->height, scale));
+			wl_touch_send_motion(r, now_ms(), 0, lx, ly);
 		else
 			wl_touch_send_up(r, next_serial(in), now_ms(), 0);
 		wl_touch_send_frame(r);
@@ -1009,7 +1061,7 @@ static void capture_update(struct input *in)
 	in->cap_cy = in->focus->height / 2;
 	in->cap_x = in->cap_cx;
 	in->cap_y = in->cap_cy;
-	pointer_at(in, in->focus, in->cap_cx, in->cap_cy, true);
+	pointer_at(in, in->focus, in->cap_cx, in->cap_cy, 0, 0, true);
 	warp_center(in);
 	wl_resource_for_each(r, &in->locks)
 		if (lock_surface(r) == s)
@@ -1074,8 +1126,8 @@ static void button_event(struct input *in, const xcb_button_press_event_t *e, bo
 	finger = in->cfg.ptr == PTR_TOUCH && !in->captured && m.kind == BTN_KIND_BUTTON && m.code == BTN_LEFT;
 	if (press) {
 		if (in->captured) {
-			pointer_at(in, w, in->cap_cx, in->cap_cy, true);
-		} else if (!finger && m.kind != BTN_KIND_BACK && !pointer_at(in, w, e->event_x, e->event_y, false)) {
+			pointer_at(in, w, in->cap_cx, in->cap_cy, 0, 0, true);
+		} else if (!finger && m.kind != BTN_KIND_BACK && !pointer_at(in, w, e->event_x, e->event_y, e->root_x, e->root_y, false)) {
 			return;
 		}
 		if (m.kind == BTN_KIND_SCROLL) {
@@ -1088,9 +1140,11 @@ static void button_event(struct input *in, const xcb_button_press_event_t *e, bo
 			return;
 		}
 		if (finger)
-			touch_send(in, 0, w, e->event_x, e->event_y);
+			touch_send(in, 0, w, e->event_x, e->event_y, e->root_x, e->root_y);
 		else if (m.kind == BTN_KIND_BUTTON)
 			send_button(in, m.code, true);
+		if (!finger && !in->buttons)
+			press_anchor(in, e->root_x, e->root_y);
 		in->buttons |= bit;
 		return;
 	}
@@ -1098,7 +1152,7 @@ static void button_event(struct input *in, const xcb_button_press_event_t *e, bo
 		return;
 	in->buttons &= ~bit;
 	if (in->touch_down && m.code == BTN_LEFT)
-		touch_send(in, 2, w, e->event_x, e->event_y);
+		touch_send(in, 2, w, e->event_x, e->event_y, e->root_x, e->root_y);
 	else
 		send_button(in, m.code, false);
 	/* dragged out of the window and let go there */
@@ -1116,7 +1170,7 @@ static void release_buttons(struct input *in)
 			struct btn_map m = button_map(&in->cfg, b);
 
 			if (in->touch_down && m.code == BTN_LEFT)
-				touch_send(in, 2, in->ptr_win, 0, 0);
+				touch_send(in, 2, in->ptr_win, 0, 0, 0, 0);
 			else
 				send_button(in, m.code, false);
 		}
@@ -1163,9 +1217,9 @@ bool input_x_event(struct input *in, xcb_generic_event_t *ev)
 			if (w == in->cap_win)
 				captured_motion(in, e);
 		} else if (in->touch_down) {
-			touch_send(in, 1, w, e->event_x, e->event_y);
+			touch_send(in, 1, w, e->event_x, e->event_y, e->root_x, e->root_y);
 		} else if (in->cfg.ptr == PTR_MOUSE || in->buttons) {
-			pointer_at(in, w, e->event_x, e->event_y, false);
+			pointer_at(in, w, e->event_x, e->event_y, e->root_x, e->root_y, false);
 		}
 		return true;
 	}

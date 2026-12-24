@@ -3,8 +3,9 @@
  * Wayland server side of androix-bridge.
  *
  * Implemented: wl_compositor v4 (surfaces, regions as no-ops), wl_shm v1 with ARGB8888/XRGB8888,
- * xdg_wm_base v5 (toplevels only), wl_output v3; wl_seat and the other input globals are in
- * input.c (Phase 6). Frame callbacks are paced by a timer.
+ * xdg_wm_base v5 (toplevels; a popup is dismissed at once), wl_output v3; wl_seat and the other
+ * input globals are in input.c (Phase 6); zwp_linux_dmabuf_v1 v3 (GPU buffers) is in dmabuf.c.
+ * Frame callbacks are paced by a timer.
  *
  * Two window modes (Phase 5):
  *   desktop  one X11 window; the first xdg_toplevel is shown in it, further ones are ignored.
@@ -12,12 +13,15 @@
  *            WM_CLASS and the icon of its app; closing the window asks Android to close the task;
  *            the window goes away when the toplevel does.
  *
- * Not implemented, on purpose and listed in the phase reports: linux-dmabuf / wl_drm,
- * wl_subcompositor, xdg popups, clipboard sync (Phase 7).
+ * Multi mode also has wl_subcompositor and wp_viewporter. Not implemented on purpose: wl_drm (the
+ * legacy Mesa protocol; Waydroid's hwcomposer does not use it) and real xdg popups (it creates
+ * toplevels and subsurfaces only).
  */
 #define _GNU_SOURCE
 #include "bridge.h"
 #include "input.h"
+#include "compose.h"
+#include "dmabuf.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -32,6 +36,7 @@
 
 #include <wayland-server.h>
 #include "xdg-shell-server-protocol.h"
+#include "viewporter-server-protocol.h"
 
 #define MAX_INFLIGHT 3
 
@@ -55,6 +60,19 @@ struct buffer {
 	int32_t offset, width, height, stride;
 	int users;                 /* pending attach + current content + in-flight X requests */
 	bool committed;            /* the client expects a release event */
+	bool alpha;                /* ARGB8888 (else XRGB8888) */
+	struct dmabuf *dma;        /* GPU buffer; then pool is NULL */
+};
+
+/* The picture of one composed (multi-window) toplevel. Refcounted: the X server may still be
+ * reading it after the toplevel is gone. */
+struct canvas {
+	struct bridge *b;
+	int refs, busy;            /* busy: X requests in flight */
+	int w, h, fd;
+	uint32_t *px;
+	size_t size;
+	xcb_shm_seg_t seg;
 };
 
 struct toplevel {
@@ -73,6 +91,15 @@ struct toplevel {
 	bool want_fullscreen, want_maximized;   /* requested before the window existed */
 	bool user_closed;              /* the user destroyed the window; Android was asked to close */
 	bool ignored;                  /* desktop mode: a second toplevel, never shown */
+	/* composed toplevels (multi mode, Android draws into subsurfaces) */
+	struct crect geo;              /* union of the layers, Android display coordinates */
+	struct crect cdmg;             /* damage, same coordinates */
+	uint32_t *flat;                /* the layers composited, geo.w x geo.h */
+	struct canvas *out;            /* what the X window shows, window sized */
+	bool dma_canvas_ok;            /* out holds the previous GPU frame: only damage needs converting */
+	bool comp_dirty, comp_full;
+	double zoom;                   /* window pixels per Android pixel, as the user left it */
+	int req_w[4], req_h[4], req_i; /* sizes we asked the X server for (their echo is not a user resize) */
 };
 
 struct surface {
@@ -93,6 +120,25 @@ struct surface {
 	bool dirty;
 	int32_t last_w, last_h;
 	struct rect dmg;               /* accumulated since last present, buffer pixels */
+
+	/* wl_subcompositor / wp_viewporter (multi mode only) */
+	struct surface *parent;
+	struct wl_resource *sub_res, *vp_res;
+	struct wl_list children;       /* bottom to top, by child_link */
+	struct wl_list child_link;
+	int x, y, pend_x, pend_y;      /* position in the parent */
+	bool sync;
+	struct { double sx, sy, sw, sh; int dw, dh; } vp, vp_pend;   /* <= 0: unset */
+	uint32_t *px;                  /* private copy of the last applied buffer */
+	int px_w, px_h, px_scale;
+	bool px_alpha;
+	struct {
+		bool attached;
+		struct buffer *buffer;
+		struct rect dmg;
+		int scale;
+		bool has;
+	} cached;
 };
 
 struct frame_cb {
@@ -105,6 +151,7 @@ struct inflight {
 	unsigned int seq;
 	uint64_t t0;
 	struct buffer *buf;
+	struct canvas *cv;
 };
 
 struct bridge {
@@ -131,6 +178,7 @@ struct bridge {
 	int stats_ticks;
 	struct wl_listener client_created;
 	struct input *input;
+	struct dmabuf_dev *gpu;        /* NULL: wl_shm only */
 	int exit_code;
 };
 
@@ -145,6 +193,29 @@ static bool is_multi(const struct bridge *b)
 }
 
 static void toplevel_unmap(struct toplevel *t);
+static void surface_leave_tree(struct surface *s);
+static void mark_cfg(struct bridge *b, struct toplevel *t);
+static void arm_tick(struct bridge *b);
+static void send_configure(struct bridge *b, struct toplevel *t, bool force);
+static void canvas_unref(struct canvas *cv);
+static struct canvas *canvas_new(struct bridge *b, int w, int h);
+static void tree_commit(struct surface *s);
+static void render_toplevel(struct bridge *b, struct toplevel *t);
+static void display_title(const struct toplevel *t, char *out, size_t n);
+static void load_icon(struct toplevel *t);
+static void flush_config(struct bridge *b);
+
+static struct surface *root_of(struct surface *s)
+{
+	while (s->parent)
+		s = s->parent;
+	return s;
+}
+
+static bool is_composed(const struct toplevel *t)
+{
+	return t && t->surface && !wl_list_empty(&t->surface->children);
+}
 
 /* ======================================================================================== */
 /* rectangles                                                                               */
@@ -189,7 +260,9 @@ static void pool_unref(struct pool *p)
 
 static void buffer_free(struct buffer *bf)
 {
-	pool_unref(bf->pool);
+	if (bf->pool)
+		pool_unref(bf->pool);
+	dmabuf_destroy(bf->dma);
 	free(bf);
 }
 
@@ -221,6 +294,56 @@ static void buffer_destroy_req(struct wl_client *c, struct wl_resource *res)
 
 static const struct wl_buffer_interface buffer_impl = { .destroy = buffer_destroy_req };
 
+static struct wl_resource *dma_new_buffer(void *data, struct wl_client *c, uint32_t id, struct dmabuf *d)
+{
+	struct bridge *b = data;
+	struct buffer *bf = calloc(1, sizeof(*bf));
+
+	if (bf)
+		bf->res = wl_resource_create(c, &wl_buffer_interface, 1, id);
+	if (!bf || !bf->res) {
+		free(bf);
+		dmabuf_destroy(d);
+		wl_client_post_no_memory(c);
+		return NULL;
+	}
+	bf->b = b;
+	bf->dma = d;
+	bf->width = dmabuf_width(d);
+	bf->height = dmabuf_height(d);
+	bf->stride = bf->width * 4;
+	bf->alpha = dmabuf_has_alpha(d);
+	if (!dmabuf_usable(d) && b->st.dmabuf_failed++ == 0)
+		LOGW("could not import a GPU buffer (%dx%d); such frames stay empty. "
+		     "'androix display gpu off' switches to software rendering", bf->width, bf->height);
+	wl_resource_set_implementation(bf->res, &buffer_impl, bf, buffer_resource_destroy);
+	return bf->res;
+}
+
+/* What Android really draws with (stats): 1x1 background buffers are not frames. */
+static void note_frame(struct bridge *b, const struct buffer *bf)
+{
+	if (bf->width <= 1 && bf->height <= 1)
+		return;
+	if (bf->dma)
+		b->st.dmabuf_frames++;
+	else
+		b->st.shm_frames++;
+}
+
+static bool dma_read_timed(struct bridge *b, struct dmabuf *d, uint32_t *dst, size_t stride,
+                           int x, int y, int w, int h)
+{
+	uint64_t t0 = now_ns();
+	bool ok = dmabuf_read(d, dst, stride, x, y, w, h);
+
+	if (ok) {
+		b->st.dmabuf_reads++;
+		b->st.dmabuf_read_ns_total += now_ns() - t0;
+	}
+	return ok;
+}
+
 static void pool_create_buffer(struct wl_client *c, struct wl_resource *res, uint32_t id, int32_t offset,
                                int32_t width, int32_t height, int32_t stride, uint32_t format)
 {
@@ -248,6 +371,7 @@ static void pool_create_buffer(struct wl_client *c, struct wl_resource *res, uin
 	bf->width = width;
 	bf->height = height;
 	bf->stride = stride;
+	bf->alpha = format == WL_SHM_FORMAT_ARGB8888;
 	bf->res = wl_resource_create(c, &wl_buffer_interface, 1, id);
 	if (!bf->res) {
 		pool_unref(p);
@@ -346,6 +470,11 @@ static void bind_note(struct bridge *b, struct wl_client *c, const char *iface, 
 	stats_note_bind(&b->st, iface, version);
 }
 
+static void bind_note_dmabuf(void *data, struct wl_client *c, uint32_t version)
+{
+	bind_note(data, c, "zwp_linux_dmabuf_v1", version);
+}
+
 static void shm_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id)
 {
 	struct wl_resource *r = wl_resource_create(c, &wl_shm_interface, (int)version, id);
@@ -405,6 +534,10 @@ static void process_fences(struct bridge *b)
 			b->st.fence_ns_max = dt;
 		if (f->buf)
 			buffer_unref(f->buf);
+		if (f->cv) {
+			f->cv->busy--;
+			canvas_unref(f->cv);
+		}
 		wl_list_remove(&f->link);
 		free(f);
 		b->n_inflight--;
@@ -433,7 +566,50 @@ static void track_fence(struct bridge *b, struct buffer *keep)
 	b->n_inflight++;
 }
 
-/* Returns bytes queued, 0 for nothing to do, -1 on failure. */
+/* GPU buffer on a plain toplevel: convert the damage into a shared canvas and show that.
+ * Returns like present_buffer. */
+static int present_dmabuf(struct bridge *b, struct toplevel *t, struct buffer *bf, struct rect d)
+{
+	struct canvas *cv = t->out;
+	struct inflight *f;
+	int dw, dh, r = -1;
+
+	if (cv && cv->busy > 0)
+		return -2;                 /* X is still reading it: keep the frame for the next tick */
+	if (!cv || cv->w != bf->width || cv->h != bf->height) {
+		canvas_unref(cv);
+		cv = t->out = canvas_new(b, bf->width, bf->height);
+		if (!cv)
+			return -1;
+		t->dma_canvas_ok = false;
+	}
+	if (!t->dma_canvas_ok)
+		d = (struct rect){ 0, 0, bf->width, bf->height, true };
+	dw = d.x2 - d.x1;
+	dh = d.y2 - d.y1;
+	t->dma_canvas_ok = dma_read_timed(b, bf->dma, cv->px, (size_t)cv->w, d.x1, d.y1, dw, dh);
+	if (!t->dma_canvas_ok)
+		return -1;
+	if (cv->seg)
+		r = x11_present_shm(t->xw, cv->seg, 0, cv->w * 4, cv->w, cv->h, d.x1, d.y1, dw, dh);
+	if (r >= 0) {
+		int before = b->n_inflight;
+
+		track_fence(b, NULL);
+		if (b->n_inflight > before) {
+			f = wl_container_of(b->inflight.prev, f, link);
+			f->cv = cv;
+			cv->refs++;
+			cv->busy++;
+		}
+		return r;
+	}
+	r = x11_present_put(t->xw, (const uint8_t *)cv->px, cv->w * 4, cv->w, cv->h, d.x1, d.y1, dw, dh);
+	track_fence(b, NULL);
+	return r;
+}
+
+/* Returns bytes queued, 0 for nothing to do, -1 on failure, -2 to try again later. */
 static int present_buffer(struct bridge *b, struct surface *s, struct buffer *bf)
 {
 	struct rect d = s->dmg;
@@ -451,6 +627,9 @@ static int present_buffer(struct bridge *b, struct surface *s, struct buffer *bf
 	dx = d.x1; dy = d.y1; dw = d.x2 - d.x1; dh = d.y2 - d.y1;
 	if (dw <= 0 || dh <= 0)
 		return 0;
+	if (bf->dma)
+		return present_dmabuf(b, s->tl, bf, d);
+	s->tl->dma_canvas_ok = false;
 
 	if (b->x.mode == PRESENT_SHM_FD && !p->seg_failed) {
 		if (!p->seg) {
@@ -491,6 +670,10 @@ static void present_surface(struct bridge *b, struct surface *s)
 		return;
 	t0 = now_ns();
 	r = present_buffer(b, s, bf);
+	if (r == -2) {
+		b->st.stalls++;
+		return;                     /* still dirty */
+	}
 	if (r < 0) {
 		b->st.dropped++;
 	} else {
@@ -503,7 +686,8 @@ static void present_surface(struct bridge *b, struct surface *s)
 			b->st.present_ns_max = dt;
 		/* shm-fd: X still reads the client's memory, so the buffer stays ours until the fence;
 		 * put-image: the data is already in the socket buffer, nothing to wait for. */
-		track_fence(b, b->x.mode == PRESENT_SHM_FD && bf->pool->seg ? bf : NULL);
+		if (!bf->dma)               /* present_dmabuf tracks its own canvas */
+			track_fence(b, b->x.mode == PRESENT_SHM_FD && bf->pool->seg ? bf : NULL);
 	}
 	s->content = NULL;
 	s->dirty = false;
@@ -511,11 +695,15 @@ static void present_surface(struct bridge *b, struct surface *s)
 	buffer_unref(bf);
 }
 
-/* A minimized window gets no frame callbacks (multi-window mode): Android then stops drawing for it
+/* A minimized window gets no frame callbacks: Android then stops drawing for it
  * instead of burning CPU for a window nobody sees. They resume as soon as it is shown again. */
 static bool surface_throttled(const struct surface *s)
 {
-	return is_multi(s->b) && s->tl && s->tl->xw && s->tl->xw->minimized;
+	const struct surface *r = s;
+
+	while (r->parent)
+		r = r->parent;
+	return r->tl && r->tl->xw && r->tl->xw->minimized;
 }
 
 static void fire_frame_callbacks(struct bridge *b)
@@ -539,7 +727,11 @@ static void fire_frame_callbacks(struct bridge *b)
 static bool work_pending(struct bridge *b)
 {
 	struct surface *s;
+	struct toplevel *t;
 
+	wl_list_for_each(t, &b->toplevels, link)
+		if (t->comp_dirty && !(t->xw && t->xw->minimized))
+			return true;
 	wl_list_for_each(s, &b->surfaces, link) {
 		if (s->dirty)
 			return true;
@@ -584,6 +776,14 @@ static int tick_cb(int fd, uint32_t mask, void *data)
 		}
 		present_surface(b, s);
 	}
+	{
+		struct toplevel *t;
+
+		wl_list_for_each(t, &b->toplevels, link)
+			if (t->comp_dirty && !(t->xw && t->xw->minimized))
+				render_toplevel(b, t);
+	}
+	flush_config(b);
 	x11_flush(&b->x);
 	fire_frame_callbacks(b);
 	if (work_pending(b))
@@ -695,12 +895,20 @@ static void send_configure(struct bridge *b, struct toplevel *t, bool force)
 	struct xwin *ref = cfg_ref(b, t);
 	int scale = b->opt.scale > 0 ? b->opt.scale : 1;
 	/* 0x0 = "you choose" (xdg-shell): a multi-window toplevel decides its own first size */
-	int w = ref ? ref->width / scale : 0, h = ref ? ref->height / scale : 0;
+	int w, h;
 	uint32_t bits = state_bits(ref);
 	struct wl_array states;
 	uint32_t *st;
 	int i;
 
+	/* In multi-window mode every toplevel shares ONE Android display, and the hwcomposer resizes that
+	 * display to whatever size any toplevel is configured with. Composed windows therefore always get
+	 * 0x0 ("you choose"); resizing them scales the picture instead. */
+	if (ref && is_composed(t)) {
+		ref = NULL;
+	}
+	w = ref ? ref->width / scale : 0;
+	h = ref ? ref->height / scale : 0;
 	t->cfg_pending = false;
 	if (ref) {
 		if (w < 1) w = 1;
@@ -894,6 +1102,8 @@ static void map_toplevel(struct bridge *b, struct surface *s, int buf_w, int buf
 
 	if (!t || t->xw || t->ignored || t->user_closed)
 		return;
+	if (is_multi(b) && buf_w <= 1 && buf_h <= 1)
+		return;                    /* hwcomposer's 1x1 calibration / background buffer */
 	if (!is_multi(b)) {
 		if (b->desktop_tl && b->desktop_tl != t) {
 			t->ignored = true;
@@ -956,6 +1166,10 @@ static void surface_commit(struct wl_client *c, struct wl_resource *res)
 	bool new_content = false;
 
 	(void)c;
+	if (s->parent || !wl_list_empty(&s->children)) {
+		tree_commit(s);
+		return;
+	}
 	if (s->pending.attached) {
 		struct buffer *nb = s->pending.buffer;
 
@@ -997,6 +1211,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *res)
 			s->last_h = nb->height;
 			nb->committed = true;
 			b->st.commits++;
+			note_frame(b, nb);
 			new_content = true;
 		}
 	}
@@ -1037,6 +1252,684 @@ static const struct wl_surface_interface surface_impl = {
 	.damage_buffer = surface_damage_buffer,
 };
 
+
+/* ======================================================================================== */
+/* wl_subcompositor, wp_viewporter and compositing (multi-window mode only)                 */
+/*                                                                                          */
+/* Waydroid's hwcomposer turns multi-window mode OFF without wl_subcompositor. With it,     */
+/* each Android task is one toplevel covering the whole Android display, and the task's     */
+/* layers are subsurfaces placed where the task sits on that display. The X window shows    */
+/* only the union of those layers.                                                          */
+/* ======================================================================================== */
+static void canvas_unref(struct canvas *cv)
+{
+	if (!cv || --cv->refs > 0)
+		return;
+	if (cv->seg)
+		x11_shm_detach(&cv->b->x, cv->seg);
+	if (cv->px)
+		munmap(cv->px, cv->size);
+	if (cv->fd >= 0)
+		close(cv->fd);
+	free(cv);
+}
+
+static struct canvas *canvas_new(struct bridge *b, int w, int h)
+{
+	struct canvas *cv = calloc(1, sizeof(*cv));
+
+	if (!cv)
+		return NULL;
+	cv->b = b;
+	cv->refs = 1;
+	cv->w = w;
+	cv->h = h;
+	cv->size = (size_t)w * (size_t)h * 4;
+	cv->fd = memfd_create("androix-window", MFD_CLOEXEC);
+	if (cv->fd < 0 || ftruncate(cv->fd, (off_t)cv->size) != 0)
+		goto fail;
+	cv->px = mmap(NULL, cv->size, PROT_READ | PROT_WRITE, MAP_SHARED, cv->fd, 0);
+	if (cv->px == MAP_FAILED) {
+		cv->px = NULL;
+		goto fail;
+	}
+	if (b->x.mode == PRESENT_SHM_FD)
+		cv->seg = x11_shm_attach(&b->x, cv->fd);
+	return cv;
+fail:
+	canvas_unref(cv);
+	return NULL;
+}
+
+/* Size of a surface in its parent's coordinates. */
+static void surface_size(const struct surface *s, int *w, int *h)
+{
+	if (s->vp.dw > 0 && s->vp.dh > 0) {
+		*w = s->vp.dw;
+		*h = s->vp.dh;
+	} else if (s->vp.sw > 0 && s->vp.sh > 0) {
+		*w = (int)s->vp.sw;
+		*h = (int)s->vp.sh;
+	} else {
+		*w = s->px_w / s->px_scale;
+		*h = s->px_h / s->px_scale;
+	}
+}
+
+static struct crect surface_rect(const struct surface *s)
+{
+	struct crect r = { 0, 0, 0, 0 };
+	const struct surface *p;
+
+	if (!s->px || !s->parent)
+		return r;
+	for (p = s; p->parent; p = p->parent) {
+		r.x += p->x;
+		r.y += p->y;
+	}
+	surface_size(s, &r.w, &r.h);
+	return r;
+}
+
+static void tree_damage(struct surface *s, struct crect r)
+{
+	struct surface *root = root_of(s);
+
+	if (!root->tl || r.w <= 0 || r.h <= 0)
+		return;
+	crect_union(&root->tl->cdmg, r);
+	root->tl->comp_dirty = true;
+}
+
+/* Copies the damaged part of a buffer. pread, not mmap: a client that truncates its pool gets a
+ * short read instead of crashing the bridge with SIGBUS. */
+static bool copy_buffer(struct surface *s, struct buffer *bf, struct rect d)
+{
+	int y;
+
+	if (!s->px || s->px_w != bf->width || s->px_h != bf->height) {
+		uint32_t *n = calloc((size_t)bf->width * (size_t)bf->height, 4);
+
+		if (!n)
+			return false;
+		free(s->px);
+		s->px = n;
+		s->px_w = bf->width;
+		s->px_h = bf->height;
+		d = (struct rect){ 0, 0, bf->width, bf->height, true };
+	}
+	s->px_alpha = bf->alpha;
+	if (!d.valid)
+		d = (struct rect){ 0, 0, bf->width, bf->height, true };
+	if (d.x1 < 0) d.x1 = 0;
+	if (d.y1 < 0) d.y1 = 0;
+	if (d.x2 > bf->width) d.x2 = bf->width;
+	if (d.y2 > bf->height) d.y2 = bf->height;
+	if (bf->dma)
+		return d.x2 <= d.x1 || d.y2 <= d.y1 ||
+		       dma_read_timed(s->b, bf->dma, s->px, (size_t)s->px_w, d.x1, d.y1, d.x2 - d.x1, d.y2 - d.y1);
+	for (y = d.y1; y < d.y2; y++) {
+		size_t len = (size_t)(d.x2 - d.x1) * 4;
+		off_t at = (off_t)bf->offset + (off_t)y * bf->stride + (off_t)d.x1 * 4;
+
+		if (d.x2 <= d.x1 ||
+		    pread(bf->pool->fd, s->px + (size_t)y * (size_t)s->px_w + d.x1, len, at) != (ssize_t)len)
+			return false;
+	}
+	return true;
+}
+
+static void drop_cached_buffer(struct surface *s)
+{
+	if (s->cached.buffer)
+		buffer_unref(s->cached.buffer);
+	s->cached.buffer = NULL;
+	s->cached.attached = false;
+}
+
+/* Makes the cached state of s current, then that of its synchronised children. */
+static void tree_apply(struct surface *s)
+{
+	struct crect before = surface_rect(s), after;
+	struct surface *k;
+	bool content = false;
+
+	if (s->cached.has) {
+		s->cached.has = false;
+		if (s->cached.scale > 0)
+			s->px_scale = s->cached.scale;
+		s->vp = s->vp_pend;
+		if (s->cached.attached) {
+			struct buffer *bf = s->cached.buffer;
+
+			if (!bf) {
+				free(s->px);
+				s->px = NULL;
+				s->px_w = s->px_h = 0;
+			} else if (s->parent && !copy_buffer(s, bf, s->cached.dmg)) {
+				s->b->st.dropped++;
+			}
+			if (bf) {
+				bf->committed = true;
+				s->b->st.commits++;
+				note_frame(s->b, bf);
+			}
+			drop_cached_buffer(s);      /* releases the buffer: we keep our own copy */
+			content = true;
+		}
+		memset(&s->cached.dmg, 0, sizeof(s->cached.dmg));
+	}
+	after = surface_rect(s);
+	if (content || memcmp(&before, &after, sizeof(before)) != 0) {
+		tree_damage(s, before);
+		tree_damage(s, after);
+	}
+	wl_list_for_each(k, &s->children, child_link) {
+		struct crect was = surface_rect(k), now;
+
+		k->x = k->pend_x;
+		k->y = k->pend_y;
+		now = surface_rect(k);
+		if (memcmp(&was, &now, sizeof(was)) != 0) {
+			tree_damage(k, was);
+			tree_damage(k, now);
+		}
+		if (k->sync && k->cached.has)
+			tree_apply(k);
+	}
+}
+
+static void tree_commit(struct surface *s)
+{
+	struct surface *root = root_of(s), *p;
+	bool sync = false;
+
+	/* pending -> cached */
+	if (s->pending.attached) {
+		drop_cached_buffer(s);
+		s->cached.buffer = s->pending.buffer;
+		s->cached.attached = true;
+		s->pending.buffer = NULL;
+		s->pending.attached = false;
+	}
+	if (s->pending.dmg_surf.valid) {
+		int sc = s->pending.scale > 0 ? s->pending.scale : 1;
+
+		/* with a viewport, surface coordinates do not map 1:1 to the buffer: copy everything */
+		if (s->vp_pend.dw > 0 || s->vp_pend.sw > 0)
+			rect_union(&s->cached.dmg, 0, 0, 16384, 16384);
+		else
+			rect_union(&s->cached.dmg, s->pending.dmg_surf.x1 * sc, s->pending.dmg_surf.y1 * sc,
+			           s->pending.dmg_surf.x2 > 16384 / sc ? 16384 : s->pending.dmg_surf.x2 * sc,
+			           s->pending.dmg_surf.y2 > 16384 / sc ? 16384 : s->pending.dmg_surf.y2 * sc);
+	}
+	if (s->pending.dmg_buf.valid)
+		rect_union(&s->cached.dmg, s->pending.dmg_buf.x1, s->pending.dmg_buf.y1, s->pending.dmg_buf.x2,
+		           s->pending.dmg_buf.y2);
+	s->cached.scale = s->pending.scale;
+	s->cached.has = true;
+	memset(&s->pending.dmg_surf, 0, sizeof(s->pending.dmg_surf));
+	memset(&s->pending.dmg_buf, 0, sizeof(s->pending.dmg_buf));
+	if (!wl_list_empty(&s->pending.frames)) {
+		wl_list_insert_list(s->frames.prev, &s->pending.frames);
+		wl_list_init(&s->pending.frames);
+	}
+	if (s->tl && !s->tl->configured)
+		send_configure(s->b, s->tl, true);
+	for (p = s; p->parent; p = p->parent)
+		sync = sync || p->sync;
+	if (!sync)
+		tree_apply(s);
+	if ((root->tl && root->tl->comp_dirty) || !wl_list_empty(&s->frames))
+		arm_tick(s->b);
+}
+
+/* Union of all mapped layers below s. */
+static void tree_bounds(const struct surface *s, struct crect *acc)
+{
+	const struct surface *k;
+
+	wl_list_for_each(k, &s->children, child_link) {
+		crect_union(acc, surface_rect(k));
+		tree_bounds(k, acc);
+	}
+}
+
+static void tree_draw(const struct surface *s, uint32_t *dst, struct crect geo, struct crect clip)
+{
+	const struct surface *k;
+
+	wl_list_for_each(k, &s->children, child_link) {
+		struct crect at = surface_rect(k);
+
+		if (at.w > 0) {
+			double sx = 0, sy = 0, sw = k->px_w, sh = k->px_h;
+
+			if (k->vp.sw > 0 && k->vp.sh > 0) {
+				sx = k->vp.sx * k->px_scale;
+				sy = k->vp.sy * k->px_scale;
+				sw = k->vp.sw * k->px_scale;
+				sh = k->vp.sh * k->px_scale;
+			}
+			at.x -= geo.x;
+			at.y -= geo.y;
+			compose_layer(dst, geo.w, geo.h, clip, k->px, k->px_w, k->px_h, sx, sy, sw, sh, at, k->px_alpha);
+		}
+		tree_draw(k, dst, geo, clip);
+	}
+}
+
+static void want_size(struct toplevel *t, int w, int h)
+{
+	t->req_w[t->req_i] = w;
+	t->req_h[t->req_i] = h;
+	t->req_i = (t->req_i + 1) % 4;
+	x11_window_resize(t->xw, w, h);
+}
+
+static bool map_composed(struct bridge *b, struct toplevel *t, struct crect g)
+{
+	struct xwin_props p;
+	char title[WIN_TITLE_MAX + 1];
+	int w, h, i;
+
+	if (t->ignored || t->user_closed)
+		return false;
+	t->zoom = 1.0;
+	if (g.w > b->x.screen_w * 9 / 10)
+		t->zoom = b->x.screen_w * 0.9 / g.w;
+	if (g.h * t->zoom > b->x.screen_h * 9 / 10)
+		t->zoom = b->x.screen_h * 0.9 / g.h;
+	w = (int)(g.w * t->zoom + 0.5);
+	h = (int)(g.h * t->zoom + 0.5);
+	if (w < MULTI_FLOOR_W) w = MULTI_FLOOR_W;
+	if (h < MULTI_FLOOR_H) h = MULTI_FLOOR_H;
+	display_title(t, title, sizeof(title));
+	memset(&p, 0, sizeof(p));
+	p.title = title;
+	p.ident = &t->ident;
+	p.width = w;
+	p.height = h;
+	p.fullscreen = t->want_fullscreen;
+	p.min_w = MULTI_FLOOR_W;
+	p.min_h = MULTI_FLOOR_H;
+	t->xw = x11_window_create(&b->x, &p);
+	if (!t->xw) {
+		LOGE("cannot create an X11 window for an Android task");
+		t->ignored = true;
+		return false;
+	}
+	t->xw->user = t;
+	for (i = 0; i < 4; i++) {
+		t->req_w[i] = w;
+		t->req_h[i] = h;
+	}
+	load_icon(t);
+	if (!b->hold_show)
+		x11_window_show(t->xw);
+	LOGI("Android task '%s' (%s) -> X11 window 0x%x, %dx%d", t->title[0] ? t->title : "(untitled)",
+	     t->ident.app_id[0] ? t->ident.app_id : "(no app id)", (unsigned)t->xw->win, w, h);
+	mark_cfg(b, t);
+	input_refresh(b->input);
+	return true;
+}
+
+static void render_toplevel(struct bridge *b, struct toplevel *t)
+{
+	struct crect g = { 0, 0, 0, 0 }, all, clip, fit, dmg;
+	struct canvas *cv;
+	uint64_t t0 = now_ns();
+	bool full = t->comp_full;
+	int r;
+
+	t->dma_canvas_ok = false;      /* composing reuses t->out */
+
+	if (!t->surface) {
+		t->comp_dirty = false;
+		return;
+	}
+	tree_bounds(t->surface, &g);
+	if (g.w <= 0 || g.h <= 0 || g.w > 16384 || g.h > 16384) {
+		t->comp_dirty = false;      /* nothing to show: the window keeps its last picture */
+		return;
+	}
+	if (t->xw && t->out && t->out->busy > 0) {
+		b->st.stalls++;             /* X is still reading the last frame: try at the next tick */
+		return;
+	}
+	if (memcmp(&g, &t->geo, sizeof(g)) != 0 || !t->flat) {
+		struct crect old = t->geo;
+
+		if (g.w != old.w || g.h != old.h || !t->flat) {
+			uint32_t *n = calloc((size_t)g.w * (size_t)g.h, 4);
+
+			if (!n)
+				return;
+			free(t->flat);
+			t->flat = n;
+			if (t->xw && !t->xw->maximized && !t->xw->fullscreen) {
+				int w = (int)(g.w * t->zoom + 0.5), h = (int)(g.h * t->zoom + 0.5);
+
+				want_size(t, w < MULTI_FLOOR_W ? MULTI_FLOOR_W : w, h < MULTI_FLOOR_H ? MULTI_FLOOR_H : h);
+			}
+		}
+		/* the task was moved inside Android (its caption bar): the X window follows */
+		if (t->xw && old.w > 0 && g.w == old.w && g.h == old.h && !t->xw->maximized && !t->xw->fullscreen)
+			x11_window_move_by(t->xw, (int)((g.x - old.x) * t->zoom), (int)((g.y - old.y) * t->zoom));
+		t->geo = g;
+		full = true;
+	}
+	if (!t->xw && !map_composed(b, t, g)) {
+		t->comp_dirty = false;
+		return;
+	}
+	all = (struct crect){ 0, 0, g.w, g.h };
+	dmg = t->cdmg;
+	dmg.x -= g.x;
+	dmg.y -= g.y;
+	if (full || b->opt.full_frame)
+		clip = all;
+	else if (dmg.w <= 0 || !crect_intersect(dmg, all, &clip))
+		goto done;
+	{
+		int y;
+
+		for (y = clip.y; y < clip.y + clip.h; y++) {
+			uint32_t *row = t->flat + (size_t)y * (size_t)g.w + clip.x;
+			int x;
+
+			for (x = 0; x < clip.w; x++)
+				row[x] = 0xff000000u;
+		}
+	}
+	tree_draw(t->surface, t->flat, g, clip);
+
+	cv = t->out;
+	if (!cv || cv->w != t->xw->width || cv->h != t->xw->height) {
+		canvas_unref(cv);
+		cv = t->out = canvas_new(b, t->xw->width, t->xw->height);
+		if (!cv)
+			return;
+		clip = all;
+		full = true;
+	}
+	fit = compose_fit(g.w, g.h, cv->w, cv->h);
+	if (full) {
+		dmg = (struct crect){ 0, 0, cv->w, cv->h };
+	} else {
+		/* damage in window pixels, one pixel wider for the bilinear filter */
+		dmg.x = fit.x + (int)((int64_t)clip.x * fit.w / g.w) - 2;
+		dmg.y = fit.y + (int)((int64_t)clip.y * fit.h / g.h) - 2;
+		dmg.w = (int)((int64_t)clip.w * fit.w / g.w) + 5;
+		dmg.h = (int)((int64_t)clip.h * fit.h / g.h) + 5;
+		if (!crect_intersect(dmg, (struct crect){ 0, 0, cv->w, cv->h }, &dmg))
+			goto done;
+	}
+	compose_scale(cv->px, cv->w, cv->h, dmg, t->flat, g.w, g.h, fit);
+	r = -1;
+	if (cv->seg)
+		r = x11_present_shm(t->xw, cv->seg, 0, cv->w * 4, cv->w, cv->h, dmg.x, dmg.y, dmg.w, dmg.h);
+	if (r >= 0) {
+		struct inflight *f;
+
+		track_fence(b, NULL);
+		f = wl_container_of(b->inflight.prev, f, link);
+		if (!wl_list_empty(&b->inflight) && !f->cv) {
+			f->cv = cv;
+			cv->refs++;
+			cv->busy++;
+		}
+	} else {
+		r = x11_present_put(t->xw, (const uint8_t *)cv->px, cv->w * 4, cv->w, cv->h, dmg.x, dmg.y, dmg.w, dmg.h);
+		track_fence(b, NULL);
+	}
+	if (r >= 0) {
+		uint64_t dt = now_ns() - t0;
+
+		b->st.presents++;
+		b->st.bytes_presented += (uint64_t)r;
+		b->st.present_ns_total += dt;
+		if (dt > b->st.present_ns_max)
+			b->st.present_ns_max = dt;
+	}
+done:
+	t->comp_dirty = false;
+	t->comp_full = false;
+	memset(&t->cdmg, 0, sizeof(t->cdmg));
+}
+
+/* ---- wl_subsurface ---------------------------------------------------------------------- */
+static void sub_unlink(struct surface *s)
+{
+	struct crect r;
+
+	if (!s->parent)
+		return;
+	r = surface_rect(s);
+	tree_damage(s, r);
+	wl_list_remove(&s->child_link);
+	wl_list_init(&s->child_link);
+	s->parent = NULL;
+	drop_cached_buffer(s);
+	s->cached.has = false;
+	arm_tick(s->b);
+}
+
+static void surface_leave_tree(struct surface *s)
+{
+	struct surface *k, *tmp;
+
+	sub_unlink(s);
+	wl_list_for_each_safe(k, tmp, &s->children, child_link)
+		sub_unlink(k);
+	if (s->sub_res)
+		wl_resource_set_user_data(s->sub_res, NULL);
+	if (s->vp_res)
+		wl_resource_set_user_data(s->vp_res, NULL);
+	drop_cached_buffer(s);
+	free(s->px);
+	s->px = NULL;
+}
+
+static void res_destroy(struct wl_client *c, struct wl_resource *r)
+{
+	(void)c;
+	wl_resource_destroy(r);
+}
+
+static void sub_set_position(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if (s) {
+		s->pend_x = sat_add(x, 0);
+		s->pend_y = sat_add(y, 0);
+	}
+}
+
+static void sub_place(struct wl_resource *r, struct wl_resource *sibling, bool above)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+	struct surface *o = wl_resource_get_user_data(sibling);
+
+	if (!s || !o || !s->parent || o == s)
+		return;
+	if (o != s->parent && o->parent != s->parent) {
+		wl_resource_post_error(r, WL_SUBSURFACE_ERROR_BAD_SURFACE, "not a sibling or the parent");
+		return;
+	}
+	wl_list_remove(&s->child_link);
+	if (o == s->parent)          /* layers below the parent are not used by the image */
+		wl_list_insert(&s->parent->children, &s->child_link);
+	else
+		wl_list_insert(above ? &o->child_link : o->child_link.prev, &s->child_link);
+	tree_damage(s, surface_rect(s));
+}
+
+static void sub_place_above(struct wl_client *c, struct wl_resource *r, struct wl_resource *sib)
+{ (void)c; sub_place(r, sib, true); }
+static void sub_place_below(struct wl_client *c, struct wl_resource *r, struct wl_resource *sib)
+{ (void)c; sub_place(r, sib, false); }
+
+static void sub_set_sync(struct wl_client *c, struct wl_resource *r)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if (s)
+		s->sync = true;
+}
+
+static void sub_set_desync(struct wl_client *c, struct wl_resource *r)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if (!s)
+		return;
+	s->sync = false;
+	if (s->cached.has)
+		tree_apply(s);
+}
+
+static const struct wl_subsurface_interface sub_impl = {
+	.destroy = res_destroy,
+	.set_position = sub_set_position,
+	.place_above = sub_place_above,
+	.place_below = sub_place_below,
+	.set_sync = sub_set_sync,
+	.set_desync = sub_set_desync,
+};
+
+static void sub_gone(struct wl_resource *r)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+
+	if (s) {
+		sub_unlink(s);
+		s->sub_res = NULL;
+	}
+}
+
+static void subcomp_get(struct wl_client *c, struct wl_resource *res, uint32_t id, struct wl_resource *sres,
+                        struct wl_resource *pres)
+{
+	struct surface *s = wl_resource_get_user_data(sres), *p = wl_resource_get_user_data(pres), *a;
+	struct wl_resource *r;
+
+	for (a = p; a; a = a->parent)
+		if (a == s)
+			break;
+	if (a || s->sub_res || s->tl || s->xdg_res) {
+		wl_resource_post_error(res, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface cannot become a subsurface");
+		return;
+	}
+	r = wl_resource_create(c, &wl_subsurface_interface, 1, id);
+	if (!r) {
+		wl_client_post_no_memory(c);
+		return;
+	}
+	/* the parent is composed from now on: a background buffer it was about to show is not wanted */
+	if (p->content) {
+		buffer_unref(p->content);
+		p->content = NULL;
+		p->dirty = false;
+		p->dmg.valid = false;
+	}
+	s->parent = p;
+	s->sub_res = r;
+	s->sync = true;
+	s->x = s->y = s->pend_x = s->pend_y = 0;
+	wl_list_insert(p->children.prev, &s->child_link);
+	wl_resource_set_implementation(r, &sub_impl, s, sub_gone);
+}
+
+static const struct wl_subcompositor_interface subcomp_impl = { .destroy = res_destroy, .get_subsurface = subcomp_get };
+
+static void subcomp_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id)
+{
+	struct wl_resource *r = wl_resource_create(c, &wl_subcompositor_interface, (int)version, id);
+
+	if (!r) {
+		wl_client_post_no_memory(c);
+		return;
+	}
+	wl_resource_set_implementation(r, &subcomp_impl, data, NULL);
+	bind_note(data, c, "wl_subcompositor", version);
+}
+
+/* ---- wp_viewporter ---------------------------------------------------------------------- */
+static void vp_set_source(struct wl_client *c, struct wl_resource *r, wl_fixed_t x, wl_fixed_t y, wl_fixed_t w,
+                          wl_fixed_t h)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if (!s)
+		return;
+	s->vp_pend.sx = wl_fixed_to_double(x);
+	s->vp_pend.sy = wl_fixed_to_double(y);
+	s->vp_pend.sw = wl_fixed_to_double(w);      /* -1: unset */
+	s->vp_pend.sh = wl_fixed_to_double(h);
+}
+
+static void vp_set_destination(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if (!s)
+		return;
+	s->vp_pend.dw = w > 16384 ? 16384 : w;
+	s->vp_pend.dh = h > 16384 ? 16384 : h;
+}
+
+static const struct wp_viewport_interface vp_impl = {
+	.destroy = res_destroy, .set_source = vp_set_source, .set_destination = vp_set_destination };
+
+static void vp_gone(struct wl_resource *r)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+
+	if (s) {
+		memset(&s->vp_pend, 0, sizeof(s->vp_pend));
+		s->vp_res = NULL;
+	}
+}
+
+static void vper_get(struct wl_client *c, struct wl_resource *res, uint32_t id, struct wl_resource *sres)
+{
+	struct surface *s = wl_resource_get_user_data(sres);
+	struct wl_resource *r;
+
+	if (s->vp_res) {
+		wl_resource_post_error(res, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS, "surface already has a viewport");
+		return;
+	}
+	r = wl_resource_create(c, &wp_viewport_interface, 1, id);
+	if (!r) {
+		wl_client_post_no_memory(c);
+		return;
+	}
+	s->vp_res = r;
+	wl_resource_set_implementation(r, &vp_impl, s, vp_gone);
+}
+
+static const struct wp_viewporter_interface vper_impl = { .destroy = res_destroy, .get_viewport = vper_get };
+
+static void vper_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id)
+{
+	struct wl_resource *r = wl_resource_create(c, &wp_viewporter_interface, (int)version, id);
+
+	if (!r) {
+		wl_client_post_no_memory(c);
+		return;
+	}
+	wl_resource_set_implementation(r, &vper_impl, data, NULL);
+	bind_note(data, c, "wp_viewporter", version);
+}
+
 static void surface_resource_destroy(struct wl_resource *res)
 {
 	struct surface *s = wl_resource_get_user_data(res);
@@ -1044,6 +1937,7 @@ static void surface_resource_destroy(struct wl_resource *res)
 	struct frame_cb *cb, *tmp;
 
 	input_surface_gone(b->input, res);
+	surface_leave_tree(s);
 	wl_list_for_each_safe(cb, tmp, &s->frames, link)
 		wl_resource_destroy(cb->res);
 	wl_list_for_each_safe(cb, tmp, &s->pending.frames, link)
@@ -1091,6 +1985,10 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
 	wl_list_init(&s->frames);
 	wl_list_init(&s->pending.frames);
 	s->pending.scale = 1;
+	s->px_scale = 1;
+	s->sync = true;
+	wl_list_init(&s->children);
+	wl_list_init(&s->child_link);
 	s->res = wl_resource_create(c, &wl_surface_interface, wl_resource_get_version(res), id);
 	if (!s->res) {
 		free(s);
@@ -1207,7 +2105,7 @@ static void tl_set_maximized(struct wl_client *c, struct wl_resource *r)
 
 	(void)c;
 	t->want_maximized = true;
-	if (t->xw)
+	if (t->xw && !is_composed(t))
 		x11_window_set_maximized(t->xw, true);
 }
 
@@ -1217,7 +2115,7 @@ static void tl_unset_maximized(struct wl_client *c, struct wl_resource *r)
 
 	(void)c;
 	t->want_maximized = false;
-	if (t->xw)
+	if (t->xw && !is_composed(t))
 		x11_window_set_maximized(t->xw, false);
 }
 
@@ -1297,6 +2195,8 @@ static void toplevel_resource_destroy(struct wl_resource *res)
 	struct toplevel *o;
 
 	toplevel_unmap(t);
+	free(t->flat);
+	canvas_unref(t->out);
 	if (t->surface) {
 		t->surface->tl = NULL;
 		b->st.toplevels--;
@@ -1358,11 +2258,32 @@ static void xdg_surface_get_toplevel(struct wl_client *c, struct wl_resource *re
 	}
 }
 
+static void popup_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+static void popup_grab(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial)
+{ (void)c; (void)r; (void)seat; (void)serial; }
+static void popup_reposition(struct wl_client *c, struct wl_resource *r, struct wl_resource *pos, uint32_t token)
+{ (void)c; (void)r; (void)pos; (void)token; }
+
+static const struct xdg_popup_interface popup_impl = {
+	.destroy = popup_destroy_req,
+	.grab = popup_grab,
+	.reposition = popup_reposition,
+};
+
+/* Android draws its menus inside its own surfaces and never asks for a popup. A client that does is
+ * told the popup was dismissed, which xdg-shell allows at any time, and stays connected. */
 static void xdg_surface_get_popup(struct wl_client *c, struct wl_resource *res, uint32_t id, struct wl_resource *parent,
                                   struct wl_resource *positioner)
 {
-	(void)c; (void)id; (void)parent; (void)positioner;
-	wl_resource_post_error(res, WL_DISPLAY_ERROR_IMPLEMENTATION, "androix-bridge does not support xdg popups");
+	struct wl_resource *r = wl_resource_create(c, &xdg_popup_interface, wl_resource_get_version(res), id);
+
+	(void)parent; (void)positioner;
+	if (!r) {
+		wl_client_post_no_memory(c);
+		return;
+	}
+	wl_resource_set_implementation(r, &popup_impl, NULL, NULL);
+	xdg_popup_send_popup_done(r);
 }
 
 static void xdg_surface_set_geometry(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h)
@@ -1475,6 +2396,61 @@ static struct wl_resource *h_surface_of(void *data, struct xwin *w, int *scale)
 	return t->surface->res;
 }
 
+/* Window pixel -> Android display coordinates, for composed windows. */
+static bool h_to_display(void *data, struct xwin *w, double x, double y, double *gx, double *gy, double *zoom)
+{
+	struct bridge *b = data;
+	struct toplevel *t = is_multi(b) ? w->user : NULL;
+	struct crect fit;
+
+	if (!t || t->xw != w || !is_composed(t) || t->geo.w <= 0)
+		return false;
+	fit = compose_fit(t->geo.w, t->geo.h, w->width, w->height);
+	*zoom = (double)fit.w / t->geo.w;
+	*gx = t->geo.x + (x - fit.x) * t->geo.w / fit.w;
+	*gy = t->geo.y + (y - fit.y) * t->geo.h / fit.h;
+	return true;
+}
+
+static struct surface *hit(struct surface *s, double gx, double gy)
+{
+	struct surface *k;
+
+	wl_list_for_each_reverse(k, &s->children, child_link) {
+		struct surface *sub = hit(k, gx, gy);
+		struct crect r = surface_rect(k);
+
+		if (sub)
+			return sub;
+		if (r.w > 0 && gx >= r.x && gy >= r.y && gx < r.x + r.w && gy < r.y + r.h)
+			return k;
+	}
+	return NULL;
+}
+
+/* The layer under a display position of a composed window (NULL: none). */
+static struct wl_resource *h_layer_at(void *data, struct xwin *w, double gx, double gy)
+{
+	struct toplevel *t = w->user;
+	struct surface *s;
+
+	(void)data;
+	if (!t || !t->surface)
+		return NULL;
+	s = hit(t->surface, gx, gy);
+	return s ? s->res : NULL;
+}
+
+static void h_origin(void *data, struct wl_resource *res, int *x, int *y)
+{
+	struct crect r;
+
+	(void)data;
+	r = surface_rect(wl_resource_get_user_data(res));
+	*x = r.x;
+	*y = r.y;
+}
+
 static bool h_event(void *data, xcb_generic_event_t *ev)
 {
 	return input_x_event(((struct bridge *)data)->input, ev);
@@ -1492,6 +2468,16 @@ static void h_resized(void *data, struct xwin *w)
 	if (!is_multi(b)) {
 		b->out_dirty = true;       /* Android's display is the window */
 		mark_all_cfg(b);
+	} else if (t && is_composed(t)) {
+		int i;
+
+		for (i = 0; i < 4; i++)
+			if (t->req_w[i] == w->width && t->req_h[i] == w->height)
+				break;
+		if (i == 4 && !w->maximized && !w->fullscreen && t->geo.w > 0)
+			t->zoom = (double)compose_fit(t->geo.w, t->geo.h, w->width, w->height).w / t->geo.w;
+		t->comp_full = t->comp_dirty = true;
+		arm_tick(b);
 	} else if (t) {
 		mark_cfg(b, t);
 	}
@@ -1506,7 +2492,7 @@ static void h_state(void *data, struct xwin *w)
 		mark_all_cfg(b);           /* the desktop window's state is what every toplevel is told */
 	else if (t)
 		mark_cfg(b, t);
-	if (is_multi(b) && !w->minimized)
+	if (!w->minimized)
 		arm_tick(b);               /* frame callbacks held back while minimized can go out again */
 }
 
@@ -1653,6 +2639,7 @@ static void client_created_cb(struct wl_listener *l, void *data)
 	w->b = b;
 	w->destroy.notify = client_watch_destroy;
 	wl_client_add_destroy_listener(c, &w->destroy);
+	b->st.dmabuf_frames = b->st.shm_frames = 0;    /* stats say what Android draws with now */
 }
 
 static void wire_logger(void *user, enum wl_protocol_logger_type type, const struct wl_protocol_logger_message *m)
@@ -1756,8 +2743,31 @@ struct bridge *bridge_create(const struct options *o)
 		LOGE("cannot register Wayland globals");
 		goto fail;
 	}
+	/* Multi mode only: desktop mode keeps the direct (zero-copy) path it always had. */
+	if (is_multi(b) && (!wl_global_create(b->display, &wl_subcompositor_interface, 1, b, subcomp_bind) ||
+	                    !wl_global_create(b->display, &wp_viewporter_interface, 1, b, vper_bind))) {
+		LOGE("cannot register Wayland globals");
+		goto fail;
+	}
+	if (!b->opt.no_dmabuf) {
+		struct dmabuf_handler handler = { b, dma_new_buffer, bind_note_dmabuf };
+		char why[160] = "";
+
+		b->gpu = dmabuf_dev_open(b->opt.gpu_node, why, sizeof(why));
+		if (b->gpu && !dmabuf_global_create(b->display, b->gpu, &handler)) {
+			dmabuf_dev_close(b->gpu);
+			b->gpu = NULL;
+			snprintf(why, sizeof(why), "cannot register zwp_linux_dmabuf_v1");
+		}
+		if (b->gpu) {
+			b->st.gpu_node = dmabuf_dev_node(b->gpu);
+			LOGI("GPU buffers (linux-dmabuf) enabled on %s", b->st.gpu_node);
+		} else {
+			LOGI("GPU buffers unavailable (%s): Android has to render in software", why);
+		}
+	}
 	{
-		struct input_host host = { b, h_surface_of };
+		struct input_host host = { b, h_surface_of, h_to_display, h_layer_at, h_origin };
 
 		b->input = input_create(b->display, &b->x, &b->opt, &host);
 		if (!b->input) {
@@ -1806,6 +2816,8 @@ struct bridge *bridge_create(const struct options *o)
 		LOGI("listening on %s/%s (desktop mode, window %dx%d, DPI %.0f, pacing %.1f Hz, present mode %s)", rt,
 		     b->opt.socket_name, b->desktop_win->width, b->desktop_win->height, b->x.dpi, b->opt.refresh,
 		     present_mode_name(b->x.mode));
+	if (b->opt.stats_file)
+		stats_write_json(&b->st, &b->x, &b->opt, b->opt.stats_file);   /* has "gpu": see display.py */
 	return b;
 fail:
 	bridge_destroy(b);
@@ -1842,6 +2854,7 @@ void bridge_destroy(struct bridge *b)
 	wl_list_for_each_safe(f, tmp, &b->inflight, link) {
 		if (f->buf)
 			buffer_unref(f->buf);
+		canvas_unref(f->cv);
 		wl_list_remove(&f->link);
 		free(f);
 	}
@@ -1849,6 +2862,7 @@ void bridge_destroy(struct bridge *b)
 	b->input = NULL;
 	if (b->display)
 		wl_display_destroy(b->display);
+	dmabuf_dev_close(b->gpu);
 	if (b->tick_fd >= 0)
 		close(b->tick_fd);
 	x11_close(&b->x);

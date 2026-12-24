@@ -15,12 +15,14 @@ import os
 import signal
 import subprocess
 import time
+import types
 from contextlib import suppress
 
 import tools.config
+import tools.helpers.gpu
 from tools.actions import runtime
 from tools.helpers import uimode
-from tools.helpers import clipcfg, inputcfg
+from tools.helpers import clipcfg, inputcfg, rendering
 
 BRIDGE_NAME = "androix-bridge"
 CLIENT_NAME = "androix-test-client"
@@ -151,6 +153,39 @@ def bridge_command(bridge, environ, opts, socket_name=SOCKET_NAME, stats=None):
 # --------------------------------------------------------------------------------------
 # probing the X display
 # --------------------------------------------------------------------------------------
+def engine_gpu_node(args=None):
+    """The render node the engine hands to Android; "" when there is none or acceleration is off."""
+    try:
+        if args is None:
+            args = types.SimpleNamespace(config=tools.config.defaults["work"] + "/waydroid.cfg")
+        return tools.helpers.gpu.getDriNode(args)[0]
+    except Exception:
+        logging.debug("cannot determine the GPU render node", exc_info=True)
+        return ""
+
+
+def bridge_shows_gpu_buffers(args=None, environ=None, run=subprocess.run):
+    """Can the display show GPU buffers? A running bridge's own answer wins (it may have been started
+    before it could open the GPU); else `androix-bridge --probe-gpu` on the engine's node.
+    False on any doubt, so that Android falls back to software rendering instead of crashing."""
+    stats = read_stats(environ) or {}
+    if "gpu" in stats and is_bridge_pid(stats.get("pid")):
+        return bool(stats["gpu"].get("dmabuf"))
+    node = engine_gpu_node(args)
+    bridge = find_binary(BRIDGE_NAME, environ)
+    if not node or bridge is None:
+        return False
+    try:
+        r = run([bridge, "--probe-gpu", "--gpu-node", node], capture_output=True, text=True, timeout=15)
+        info = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    if not info.get("dmabuf"):
+        logging.warning("The display bridge cannot show GPU buffers (%s): using software rendering",
+                        info.get("reason") or "unknown reason")
+    return bool(info.get("dmabuf"))
+
+
 def probe(environ=None, bridge=None, run=subprocess.run):
     """`androix-bridge --probe` -> dict. Raises DisplayError with the bridge's own message."""
     environ = dict(os.environ if environ is None else environ)
@@ -239,6 +274,9 @@ def start_bridge(environ, opts, timeout=10.0, popen=subprocess.Popen, now=time.m
     with suppress(OSError):
         os.unlink(stats_path(environ))
     cmd = bridge_command(bridge, environ, opts)
+    node = engine_gpu_node()
+    if node:
+        cmd += ["--gpu-node", node]      # the same GPU Android renders on
     log = open(log_path, "ab")
     try:
         log.write("\n=== androix-bridge {} ===\n".format(time.strftime("%Y-%m-%d %H:%M:%S")).encode())
@@ -338,8 +376,14 @@ def acceleration_report(devices, stats):
         how = {"shm-fd": "the client's wl_shm memory is handed to the X server without a copy",
                "put-image": "pixels are copied over the X socket"}.get(mode, mode)
         lines.append("bridge -> X11: {} ({})".format(mode, how))
-    lines.append("bridge input: wl_shm buffers only (no linux-dmabuf): Android's GPU-rendered frames are "
-                 "read back to memory before they reach the X11 window")
+    gpu = (stats or {}).get("gpu") or {}
+    if gpu.get("dmabuf"):
+        lines.append("Android -> bridge: linux-dmabuf on {}; frames so far: {} GPU, {} software".format(
+            gpu.get("node"), gpu.get("dmabuf_frames", 0), gpu.get("shm_frames", 0)))
+        lines.append("GPU frames are copied to memory once (GBM read, {} ms on average) before X11 shows them: "
+                     "not zero-copy".format(gpu.get("read_ms_avg", 0)))
+    elif stats and "gpu" in stats:
+        lines.append("Android -> bridge: wl_shm only (no usable GPU node): software rendering")
     lines.append("not measured: GPU load (use intel_gpu_top / radeontop / nvtop) and the X server's CPU use")
     return lines
 
@@ -501,8 +545,84 @@ def _proc_cpu(pid):
 
 
 # --------------------------------------------------------------------------------------
-# software rendering switch (root): makes Android use the plain wl_shm path
+# GPU acceleration on/off
 # --------------------------------------------------------------------------------------
+def gpu_report(args, environ=None, prop_path=None):
+    """Three separate facts: the setting, what the last container start applied, and what Android is
+    really sending to the bridge. None means "not known", never "fine"."""
+    setting = "off" if tools.config.load(args)["waydroid"].get("drm_device") == "none" else "on"
+    applied, reason = rendering.applied(prop_path)
+    observed, frames = None, {}
+    if running_bridge_pid():
+        stats = read_stats(dict(os.environ if environ is None else environ)) or {}
+        frames = stats.get("gpu") or {}
+        if frames.get("dmabuf_frames"):
+            observed = "hardware"
+        elif frames.get("shm_frames"):
+            observed = "software"
+    restart = bool(applied) and ((setting == "off" and applied == "hardware") or
+                                 (setting == "on" and reason == "gpu-off"))
+    if restart:
+        verdict = "not applied yet: restart AndroiX"
+    elif observed and applied and observed != applied:
+        verdict = "MISMATCH: {} rendering was applied, but Android draws in {}".format(applied, observed)
+    elif observed:
+        verdict = "verified: Android draws with {} rendering".format(observed)
+    elif applied:
+        verdict = "applied {} rendering; no frames seen to verify it".format(applied)
+    else:
+        verdict = "takes effect when AndroiX starts"
+    hint = None
+    node = engine_gpu_node(args) if setting == "on" else ""
+    if node and not os.access(node, os.R_OK | os.W_OK):
+        hint = ("your user cannot open {}: sudo usermod -aG render $USER, then log out and in".format(node))
+    return {"hint": hint, "setting": setting, "applied": applied, "reason": rendering.REASON_TEXT.get(reason, reason),
+            "observed": observed, "restart_needed": restart, "verdict": verdict,
+            "dmabuf_frames": frames.get("dmabuf_frames"), "shm_frames": frames.get("shm_frames")}
+
+
+def set_gpu(args, mode, command="gpu"):
+    """on: the engine picks a render node (software fallback stays). off: `drm_device = none`."""
+    if os.geteuid() != 0:
+        raise RuntimeError('Action "display {0} {1}" needs root access, run: sudo androix display {0} {1}'.format(
+            command, mode))
+    enable = (mode == "on") == (command == "gpu")
+    cfg = tools.config.load(args)
+    current = cfg["waydroid"].get("drm_device", "")
+    if not enable:
+        if current and current != "none":
+            cfg["waydroid"]["androix_drm_device"] = current    # not a config key: restored below
+        cfg["waydroid"]["drm_device"] = "none"
+    elif current == "none":
+        previous = cfg["waydroid"].pop("androix_drm_device", None)    # a node the user had chosen
+        if previous:
+            cfg["waydroid"]["drm_device"] = previous
+        else:
+            cfg["waydroid"].pop("drm_device", None)
+    tools.config.save(args, cfg)
+
+
+def gpu_command(args, out=print):
+    if args.mode != "status":
+        set_gpu(args, args.mode)
+    info = gpu_report(args)
+    if getattr(args, "json", False):
+        out(json.dumps(info, indent=2, sort_keys=True))
+        return runtime.EXIT_OK
+    out("GPU acceleration:\t{}".format(info["setting"]))
+    if info["applied"]:
+        out("Last start used:\t{} ({})".format(info["applied"], info["reason"]))
+    if info["observed"]:
+        out("Frames from Android:\t{} GPU, {} software".format(info["dmabuf_frames"], info["shm_frames"]))
+    out("Status:\t\t\t{}".format(info["verdict"]))
+    if info["hint"]:
+        out("Hint:\t\t\t{}".format(info["hint"]))
+    if args.mode != "status":
+        out("Restart AndroiX to apply it: androix restart")
+    return runtime.EXIT_OK
+
+
+# the older name of the same switch
 def software_render(args, out=print):
     """`drm_device = none` in /var/lib/waydroid/waydroid.cfg makes the engine skip the GPU render node."""
     cfg = tools.config.load(args)
@@ -512,14 +632,7 @@ def software_render(args, out=print):
         out("Software rendering: {}".format("forced (drm_device = none)" if current == "none" else
                                             "not forced (the engine picks a GPU render node when it can)"))
         return runtime.EXIT_OK
-    if os.geteuid() != 0:
-        raise RuntimeError('Action "display software-render {}" needs root access, run: sudo androix display '
-                           "software-render {}".format(mode, mode))
-    if mode == "on":
-        cfg["waydroid"]["drm_device"] = "none"
-    elif current == "none":
-        cfg["waydroid"].pop("drm_device", None)
-    tools.config.save(args, cfg)
+    set_gpu(args, mode, command="software-render")
     out("Software rendering {}. Restart AndroiX for it to take effect: androix restart".format(
         "forced" if mode == "on" else "no longer forced"))
     return runtime.EXIT_OK
@@ -536,6 +649,8 @@ def dispatch(args):
             return run_test(args)
         if sub == "software-render":
             return software_render(args)
+        if sub == "gpu":
+            return gpu_command(args)
     except DisplayError as e:
         print("Error: {}".format(e))
         return runtime.EXIT_FAIL

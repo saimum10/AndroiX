@@ -5,6 +5,28 @@
 এই tree = `waydroid-main` (commit `a1a1936a7ed74e1537deeb3420302997869d8a4d`, tools 1.6.3) + `androix.patch`।
 স্ট্যাটাস: **Phase 6** — runtime/session lifecycle (Phase 3), X11 display backend (Phase 4), multi-window (Phase 5) এবং **কিবোর্ড, মাউস, টাচ, pointer capture ও বাংলা/Unicode ইনপুট** (Phase 6)। Bridge build ও test হয়েছে (Ubuntu 24.04, Xvfb); **আসল Android image-এর সঙ্গে চালানো হয়নি**।
 
+## Split APK (Phase 6)
+
+```sh
+androix app install app.apk      # .apks, .xapk, .apkm ও একইভাবে
+```
+
+AndroiX Manager → Install app…, file manager-এ double-click, এবং window-তে drag & drop-ও কাজ করে। ডিভাইসের CPU ও density অনুযায়ী split বাছা হয়; সব ভাষার split রাখা হয়। XAPK-এর OBB `Android/obb/<package>`-এ যায়। Encrypted (পুরনো) `.apkm` সমর্থিত নয়।
+
+## Profile ও Android OS management (Phase 5)
+
+```sh
+sudo androix profile add work --type vanilla          # vanilla | gapps | foss | custom
+sudo androix profile add mine --type custom --images /path/to/folder   # system.img + vendor.img
+sudo androix profile rename work office               # data সরানো হয় না
+androix profile info [NAME]                           # Android version, patch, size
+sudo androix profile os-remove NAME [--backup]        # OS মোছে, app data থাকে; সক্রিয় হলে --active
+sudo androix profile add NAME                         # মোছা OS আবার ইনস্টল
+sudo androix profile remove NAME [--backup]           # শুধু নিষ্ক্রিয় প্রোফাইল
+```
+
+GUI: AndroiX Manager → Profiles।
+
 ## Image profile: Vanilla ও Google Services (Phase 9)
 ```bash
 androix profile list                      # কোন প্রোফাইল আছে, কোনটা সক্রিয় (*)
@@ -62,6 +84,53 @@ androix display status         # multi মোডে window-এর তালি�
 - Window বন্ধ (`X`/Alt+F4) = Android-কে সেই task বন্ধ করতে বলা; Android বন্ধ না করলে window থাকে। (desktop মোডে আগের মতো শুধু লুকায়।)
 - Minimize করা window-এ bridge frame callback দেয় না → Android সেই window-এর জন্য আঁকা থামায়।
 - `WM_CLASS` = `waydroid.<package>` (যেমন `waydroid.com.android.settings`) — user_manager-এর `.desktop`-এর নামের সঙ্গে মেলে (GNOME গ্রুপিং; পুরো কাজ Phase 10)। আইকন `~/.local/share/waydroid/data/icons/<package>.png` থেকে।
+
+## Phase 1 (নতুন prompt): Multi-Window ঠিক করা
+**কারণ:** bridge-এ `wl_subcompositor` ছিল না। Waydroid-এর hwcomposer সেটা না পেলে `persist.waydroid.multi_windows` true থাকলেও multi-window **নিজেই বন্ধ করে দেয়**, তাই সব অ্যাপ এক window-তে থাকত।
+
+**দ্বিতীয় bug:** সব অ্যাপ একটাই Android display শেয়ার করে। কোনো window-কে size পাঠালে hwcomposer পুরো display resize করে। তাই multi মোডে অ্যাপ-window-কে সবসময় `0x0` configure পাঠানো হয়।
+
+- multi মোডে bridge এখন `wl_subcompositor` + `wp_viewporter` দেয় ও layer-গুলো নিজে composite করে (`bridge/src/compose.c`)। X window = অ্যাপের layer-গুলোর সীমানা। desktop মোডের path অপরিবর্তিত।
+- Focus: X window focus করলে Android সেই task সামনে আনে। Close: task বন্ধ হয়। Minimize: compositing থেমে থাকে।
+- Resize/maximize: ছবি **scale** হয় (aspect রেখে), অ্যাপ নতুন size-এ relayout করে **না**। relayout চাইলে Android-এর ভেতরের caption/কিনারা টানুন; X window সঙ্গে বদলায়।
+- সীমা: Android-এর ভেতরে একটি task অন্যটিকে **পুরোপুরি** ঢেকে ফেললে ঢাকা task-এর window চলে যেতে পারে (hwcomposer ঢাকা layer পাঠায় না)। আসল Android image-এ এখনও পরীক্ষা হয়নি।
+- Test: `tests/test_subsurface.py` (নকল hwcomposer = `bridge/test/sub-client.c`)।
+
+```bash
+androix mode multi        # session restart হবে
+androix app launch com.android.settings
+androix app launch <আরেকটা package>
+androix windows           # দুটো window দেখা যাবে
+grep -E "subcompositor|viewporter" ~/.local/state/androix/bridge.log
+```
+
+## Phase 3 (নতুন prompt): Graphics ও Performance
+
+- **GPU toggle:** `sudo androix display gpu on|off`, তারপর `androix restart`। GUI: Manager → Status → "GPU acceleration"। পুরনো `software-render on|off`-ও চলে।
+- **যাচাই:** `androix display gpu status` তিনটা আলাদা জিনিস দেখায়: setting, শেষ start-এ কী প্রয়োগ হয়েছে (`waydroid.prop`), আর Android আসলে কী পাঠাচ্ছে (bridge-এর GPU/software frame count)।
+- **Fallback:** GPU node না থাকলে, NVIDIA proprietary driver হলে, বা bridge-এর `--probe-gpu` ব্যর্থ হলে software rendering।
+- **linux-dmabuf v3** (`bridge/src/dmabuf.c`): ARGB/XRGB/ABGR/XBGR8888, RGB565, এক plane। GBM দিয়ে পড়ে X11-এ দেখানো হয় — প্রতি frame-এ একবার CPU copy হয়, **zero-copy নয়**। YUV/multi-plane নেই।
+- **wl_drm:** করা হয়নি। hwcomposer এটা ব্যবহার করে না (Mesa-র পুরনো protocol)।
+- **wl_subcompositor:** Phase 1 থেকে আছে (multi mode)।
+- **xdg popup:** hwcomposer popup বানায় না; কেউ চাইলে সাথে সাথে `popup_done` (আগে connection কেটে যেত)। আসল popup window নেই।
+- Desktop mode-এও minimized window-কে frame callback দেওয়া হয় না (CPU/GPU সাশ্রয়)।
+- **Untested:** আসল GPU, আসল Android, `meson` build, GBM path, GTK switch।
+
+## Phase 4 (নতুন prompt): Clipboard, Drag & Drop, USB
+
+```bash
+androix clipboard off          # বন্ধ; আবার: on (আগের direction-এ ফেরে)। GUI: Manager → Devices
+androix drop --default share   # drop করা ফাইলের কাজ: open (ডিফল্ট) | share | save
+androix drop photo.jpg app.apk # window-তে drag & drop করলে যা হয়
+androix usb                    # যুক্ত USB device
+sudo androix usb allow 1a86:7523   # Android-কে দিন (input/wireless device হলে --force)
+sudo androix usb deny 1a86:7523
+```
+- **Clipboard:** শুধু text, সর্বোচ্চ 1 MiB।
+- **Drag & Drop:** `.apk` ইনস্টল হয়। অন্য ফাইল Android-এর `Download/AndroiX`-এ কপি হয়; একটি ফাইল হলে open/share, একাধিক হলে শুধু কপি। ফোল্ডার ও `.apks/.xapk/.apkm` (Phase 6) নেওয়া হয় না। উৎস ফাইল user-ই পড়ে, root শুধু file descriptor পায়।
+- **USB:** allow না করা পর্যন্ত কিছু যায় না। প্রথম device allow করার পর `androix restart` লাগে (`android.hardware.usb.host`)। hub আর PC-তে mounted storage সবসময় আটকানো। খোলা/বন্ধ 2 সেকেন্ডের মধ্যে ধরা পড়ে। এটা শুধু Android USB Host API: **pendrive Android storage হিসেবে mount হয় না**।
+- Bridge dropped ফাইল `PATH`-এর `androix`-কে দেয়; source tree থেকে চালালে `ANDROIX_DROP_HANDLER=/path/waydroid.py` সেট করুন।
+- **Untested:** আসল Android image ও আসল USB hardware-এ কিছুই চালানো হয়নি।
 
 ## ব্যবহার (Phase 6: ইনপুট)
 ```bash
@@ -156,7 +225,7 @@ Repo-র **রুটে** (`Makefile`-এর পাশে) `icon.png` নাম�
 - Phase 7: clipboard শুধু text; অডিও ও clipboard আসল Android image-এ যাচাই বাকি (`docs/PHASE7_REPORT.md`)।
 - Phase 6: ইনপুট আসল Android-এ যাচাই বাকি; Unicode লেখা clipboard+Ctrl+V দিয়ে যায়; host IME চালু থাকলে `libxcb-imdkit`-এর ছোট memory leak আছে।
 - Phase 5 (multi-window): Android image আসলে `persist.waydroid.multi_windows=true`-তে task-প্রতি একটি `xdg_toplevel` পাঠায় কিনা, কী `app_id`/title দেয় — **যাচাই বাকি**। Android নিজে window সামনে আনতে পারে না (`xdg_activation` নেই)। `xdg_toplevel.move/resize` উপেক্ষিত (hwcomposer পাঠায় না)।
-- Phase 4 bridge শুধু `wl_shm` (ARGB8888/XRGB8888) বোঝে — `linux-dmabuf`/`wl_drm`, `wl_subcompositor`, xdg popup নেই। Android সেগুলো চাইলে কী হবে আসল image-এ যাচাই বাকি।
+- Bridge `wl_shm` ও `linux-dmabuf` বোঝে; `wl_drm` ও আসল xdg popup নেই (উপরে "Phase 3 (নতুন prompt)" দেখুন)। আসল image-এ যাচাই বাকি।
 - `debian/` বদলানো হয়নি (Phase 11) — এখনকার `.deb` AndroiX নামে ঠিকমতো হবে না।
 - Engine আসলে চালানো (binder/LXC/Android boot), `make bridge` (meson), আসল `apt-get`, systemd-এ unit চালানো — Untested (দেখুন `docs/PHASE3_REPORT.md`)।
 - `androix stop` = engine-এর `lxc-stop -k` (Android-কে kill করা হয়, নিজের shutdown sequence চালানো হয় না)।
@@ -167,3 +236,11 @@ Repo-র **রুটে** (`Makefile`-এর পাশে) `icon.png` নাম�
 - `androix manager` (or "AndroiX Manager" in the app grid): start/stop/restart, apps, profiles, logs, autostart.
   Needs GTK4 and libadwaita >= 1.5: `sudo scripts/install-deps-debian13.sh --gui`.
 - `androix desktop autostart on|off|status`: run `androix start` when you log in.
+
+## Phase 2: Debian packaging
+
+- `apt install ./androix_*.deb`; upgrade ও reinstall-এ container service restart হয়, তাই চালু Android session বন্ধ হয়ে যায়।
+- `apt remove`: program যায়, `/var/lib/waydroid` থাকে।
+- `apt purge`: `/var/lib/waydroid` (images, profiles, overlay) মুছে যায়। `~/.local/share/waydroid` (Android user data) ও `~/AndroiX-backups` থাকে। Waydroid installed/config-files থাকলে বা কিছু mount থাকলে কিছুই মোছা হয় না।
+- Desktop mode login-এ চালু করতে: `systemctl --user enable androix-desktop.service`
+- `.deb` যে Python version-এ build হয়, সেই version ছাড়া install হবে না (bundled gbinder)।

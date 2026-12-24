@@ -23,10 +23,13 @@ def _pool(strings, utf8):
     return head + struct.pack("<{}I".format(len(offsets)), *offsets) + data
 
 
-def manifest(package="org.example.app", code=7, name="1.2", utf8=True, split=None, blank_names=False):
+def manifest(package="org.example.app", code=7, name="1.2", utf8=True, split=None, blank_names=False,
+             min_sdk=None):
     keys = ["versionCode", "versionName", "package"] + (["split"] if split else [])
     shown = ["" if blank_names and k in ANDROID_IDS else k for k in keys]   # obfuscators blank these
     strings = shown + ["manifest", package, name] + ([split] if split else [])
+    if min_sdk:
+        strings += ["uses-sdk", "minSdkVersion"]
     at = {s: i for i, s in enumerate(strings) if s}
     none = 0xFFFFFFFF
     attrs = [(0, none, 0x10, code), (1, at[name], 0x03, at[name]), (2, at[package], 0x03, at[package])]
@@ -38,6 +41,10 @@ def manifest(package="org.example.app", code=7, name="1.2", utf8=True, split=Non
     element = struct.pack("<HHIII", 0x0102, 16, 16 + len(body), 1, none) + body
     resources = struct.pack("<HHIII", 0x0180, 8, 16, ANDROID_IDS["versionCode"], ANDROID_IDS["versionName"])
     inner = _pool(strings, utf8) + resources + element
+    if min_sdk:     # found by name: the resource map above only covers the <manifest> attributes
+        sdk = struct.pack("<IIHHHHHH", none, at["uses-sdk"], 20, 20, 1, 0, 0, 0)
+        sdk += struct.pack("<IIIHBBI", none, at["minSdkVersion"], none, 8, 0, 0x10, min_sdk)
+        inner += struct.pack("<HHIII", 0x0102, 16, 16 + len(sdk), 2, none) + sdk
     return struct.pack("<HHI", 3, 8, 8 + len(inner)) + inner
 
 

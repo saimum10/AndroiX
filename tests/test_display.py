@@ -315,7 +315,9 @@ class Reports(StateMixin, unittest.TestCase):
         text = "\n".join(dp.acceleration_report([], {"present_mode": "shm-fd"}))
         self.assertIn("none (Android renders in software)", text)
         self.assertIn("without a copy", text)                  # the zero-copy path is described
-        self.assertIn("no linux-dmabuf", text)
+        self.assertNotIn("linux-dmabuf", text)                 # not claimed unless the bridge says so
+        live = "\n".join(dp.acceleration_report([], {"gpu": {"dmabuf": True, "node": "/dev/dri/renderD128"}}))
+        self.assertIn("not zero-copy", live)
         self.assertIn("not measured: GPU load", text)
         gpu = "\n".join(dp.acceleration_report([{"node": "/dev/dri/renderD128", "vendor": "Intel", "driver": "i915"}], None))
         self.assertIn("renderD128", gpu)

@@ -1,6 +1,6 @@
 [Unit]
 Description=AndroiX X11 display bridge (shows Android in a window)
-Documentation=file:///usr/share/doc/androix/PHASE4_REPORT.md
+Documentation=file:///usr/share/doc/androix/ANDROIX.md
 PartOf=androix-desktop.service
 After=graphical-session.target
 

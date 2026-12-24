@@ -1,2 +1,3 @@
 option('xim', type : 'feature', value : 'auto',
   description : 'host input method support (needs xcb-imdkit)')
+option('dmabuf', type : 'feature', value : 'auto', description : 'GPU buffers (linux-dmabuf) through GBM')

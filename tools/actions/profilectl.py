@@ -1,5 +1,5 @@
-# AndroiX (Phase 9): `androix profile` -- add, switch, verify, back up, restore and remove image
-# profiles, and the Google Play certification helper.
+# AndroiX (Phase 9, profile management Phase 5): `androix profile` -- add, switch, rename, inspect,
+# verify, back up, restore and remove image profiles and their Android OS, and the Google Play certification helper.
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 import configparser
@@ -9,9 +9,11 @@ import logging
 import os
 import pwd
 import shutil
+import stat
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import contextmanager, suppress
 
 import tools.config
@@ -139,13 +141,15 @@ def describe(args, reg):
     for name, entry in sorted(reg["profiles"].items()):
         config = profiles.config_of(args) if name == reg["active"] else entry["config"]
         built = config.get("system_datetime", "0")
+        installed = have_images(config) and not entry.get("os_removed")
         result.append({
             "name": name,
+            "type": profiles.type_of(entry, config),
             "active": name == reg["active"],
             "system_type": profiles.type_from_ota(config.get("system_ota")) or "unknown",
             "layout": entry["layout"],
             "images_path": config.get("images_path"),
-            "images_present": have_images(config),
+            "images_present": installed,
             "system_build": time.strftime("%Y-%m-%d", time.gmtime(int(built))) if built.isdigit() and int(built)
                             else None,
         })
@@ -161,7 +165,8 @@ def list_profiles(args, out=print):
         out("{} {:<8} {:<8} image {:<11} {}".format(
             "*" if r["active"] else " ", r["name"], r["system_type"], r["system_build"] or "?",
             r["images_path"] if r["images_present"] else "IMAGES MISSING"))
-    missing = [n for n in profiles.ADDABLE if n not in [r["name"] for r in rows]]
+    types = [r["type"] for r in rows] + [r["name"] for r in rows]
+    missing = [n for n in ("vanilla", "gapps") if n not in types]
     if missing:
         out("Not added yet: {}  (sudo androix profile add <name>)".format(", ".join(missing)))
     return OK
@@ -170,7 +175,7 @@ def list_profiles(args, out=print):
 # --------------------------------------------------------------------------------------
 # add (download + verify + init)
 # --------------------------------------------------------------------------------------
-def download_images(args, name, staging_dir, layout):
+def download_images(args, ptype, key, staging_dir, layout):
     """The engine's own OTA lookup and download (sha256 checked against the channel), aimed at a
     scratch config and directory so that the active profile is not touched."""
     images = os.path.join(staging_dir, "images.new")
@@ -191,8 +196,8 @@ def download_images(args, name, staging_dir, layout):
     sub.system_channel = getattr(args, "system_channel", None) or channels["system_channel"]
     sub.vendor_channel = getattr(args, "vendor_channel", None) or channels["vendor_channel"]
     sub.rom_type = getattr(args, "rom_type", None) or channels["rom_type"]
-    sub.system_type = profiles.ADDABLE[name]
-    paths = profiles.root_paths(name, layout)       # images.get() clears this overlay_rw on success
+    sub.system_type = profiles.TYPES[ptype] or "VANILLA"     # custom channels publish VANILLA.json
+    paths = profiles.root_paths(key, layout)       # images.get() clears this overlay_rw on success
     # preinstalled images are one fixed pair, never a second profile
     with defaults_override(preinstalled_images_paths=[], **paths):
         if not initializer.setup_config(sub):
@@ -205,53 +210,230 @@ def download_images(args, name, staging_dir, layout):
     return config
 
 
+def filesystem_of(f):
+    """"ext4", "erofs", "sparse" or None, from the superblock of an open image."""
+    head = f.read(1082)
+    f.seek(0)
+    if head[:4] == b"\x3a\xff\x26\xed":
+        return "sparse"
+    if head[1080:1082] == b"\x53\xef":
+        return "ext4"
+    if head[1024:1028] == b"\xe2\xe1\xf5\xe0":
+        return "erofs"
+    return None
+
+
+def open_image(path):
+    """Root reads a user's folder here: only real files, never links or pipes."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise ProfileError("cannot open {}: {}".format(path, e.strerror))
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise ProfileError("{} is not a regular file".format(path))
+    return os.fdopen(fd, "rb")
+
+
+def import_images(args, source, staging_dir, out):
+    """Copy the user's own system.img and vendor.img into the profile."""
+    paths = [os.path.join(os.path.abspath(source), f) for f in profiles.IMAGE_FILES]
+    built = []
+    needed = 0
+    for path in paths:
+        with open_image(path) as f:
+            kind = filesystem_of(f)
+            if kind == "sparse":
+                raise ProfileError("{} is an Android sparse image; convert it first with simg2img".format(path))
+            if kind is None:
+                raise ProfileError("{} is not an ext4 or erofs file system image".format(path))
+            info = os.fstat(f.fileno())
+            needed += info.st_size
+            built.append(str(int(info.st_mtime)))
+    if shutil.disk_usage(staging_dir).free < needed:
+        raise ProfileError("not enough free space: {:.1f} GiB are needed".format(needed / 1024 ** 3))
+    images = os.path.join(staging_dir, "images.new")
+    shutil.rmtree(images, ignore_errors=True)
+    os.makedirs(images)
+    os.chmod(images, 0o755)
+    for path in paths:
+        out("  copying " + path)
+        target = os.path.join(images, os.path.basename(path))
+        with open_image(path) as src, open(target, "xb") as dst:
+            shutil.copyfileobj(src, dst, 1024 * 1024)
+        os.chmod(target, 0o644)
+    vendor_type = tools.config.load(args)["waydroid"].get("vendor_type", "MAINLINE")
+    return {"images_path": images, "system_ota": "None", "vendor_ota": "None",
+            "system_datetime": built[0], "vendor_datetime": built[1], "vendor_type": vendor_type}
+
+
 def add(args, out=print):
     need_root("add " + args.name)
     name = args.name
+    if not profiles.valid_name(name):
+        raise ProfileError("'{}' is not a valid profile name (a-z, 0-9, - and _, at most 32)".format(name))
     with profiles.locked():
         reg = profiles.adopt(args)
     if reg is None:
         raise ProfileError("run the first setup before adding profiles:  sudo androix init"
                            + (" -s GAPPS" if name == "gapps" else ""))
-    if name == reg["active"]:
-        raise ProfileError("'{}' is the active profile; update its images with:  sudo androix upgrade".format(name))
-    if name in reg["profiles"] and not args.force:
-        raise ProfileError("'{}' exists already (use --force to download its images again)".format(name))
-
-    directory = profiles.profile_dir(name)
-    os.makedirs(directory, exist_ok=True)
-    free = shutil.disk_usage(directory).free
-    if free < MIN_FREE:
-        raise ProfileError("only {:.1f} GiB free in {}; about {} GiB are needed".format(
-            free / 1024 ** 3, directory, MIN_FREE // 1024 ** 3))
-
     old = reg["profiles"].get(name)
-    # --force must keep the layout: it decides where this profile's app data is
+    removed = bool(old and old.get("os_removed"))
+    if name == reg["active"] and not removed:
+        raise ProfileError("'{}' is the active profile; update its images with:  sudo androix upgrade".format(name))
+    if old and not removed and not args.force:
+        raise ProfileError("'{}' exists already (use --force to download its images again)".format(name))
+    if name == reg["active"]:
+        require_stopped(args)
+
+    wanted = getattr(args, "type", None)
+    if old:
+        config = profiles.config_of(args) if name == reg["active"] else old["config"]
+        ptype = profiles.type_of(old, config)
+        if wanted and wanted != ptype:
+            raise ProfileError("'{}' is a {} profile and its app data belongs to that; the type cannot be "
+                               "changed".format(name, ptype))
+    else:
+        ptype = wanted or (name if name in ("vanilla", "gapps", "foss") else None)
+    if ptype not in profiles.TYPES:
+        raise ProfileError("choose the profile type with --type vanilla, gapps, foss or custom")
+    source = getattr(args, "images", None)
+    if source and ptype != "custom":
+        raise ProfileError("--images is only for --type custom")
+    channels = (getattr(args, "system_channel", None), getattr(args, "vendor_channel", None))
+    if ptype == "custom" and not source:
+        # reinstalling a channel based custom profile: the channel URLs are still on record
+        if not all(channels) and old and old["config"].get("system_ota", "None") != "None":
+            raise ProfileError("give the channels again with -c and -v, or a folder with --images")
+        if not all(channels):
+            raise ProfileError("a custom profile needs --images DIR, or both -c and -v channel URLs")
+
+    # --force must keep the layout and directory: they decide where this profile's app data is
     layout = old["layout"] if old else "own"
-    out("Downloading the {} images...".format(profiles.ADDABLE[name]))
-    config = download_images(args, name, directory, layout)
+    key = profiles.key_of(name, old) if old else profiles.new_key(reg, name)
+    directory = profiles.profile_dir(key)
+    os.makedirs(directory, exist_ok=True)
+    if source:
+        config = import_images(args, source, directory, out)
+    else:
+        free = shutil.disk_usage(directory).free
+        if free < MIN_FREE:
+            raise ProfileError("only {:.1f} GiB free in {}; about {} GiB are needed".format(
+                free / 1024 ** 3, directory, MIN_FREE // 1024 ** 3))
+        out("Downloading the {} images...".format(ptype.upper()))
+        config = download_images(args, ptype, key, directory, layout)
 
     with profiles.locked():
         reg = profiles.load_registry()
+        current = reg["profiles"].get(name)
+        if ((current is None) != (old is None) or (current and profiles.key_of(name, current) != key)
+                or (current is None and profiles.new_key(reg, name) != key)):
+            raise ProfileError("the profiles were changed meanwhile; nothing changed, try again")
         if reg["active"] == name:
-            raise ProfileError("'{}' became the active profile meanwhile; nothing changed".format(name))
-        previous = reg["profiles"].get(name, {}).get("config", {}).get("images_path", "")
+            if not (current and current.get("os_removed")):
+                raise ProfileError("'{}' became the active profile meanwhile; nothing changed".format(name))
+            require_stopped(args)
+        previous = (current or {}).get("config", {}).get("images_path", "")
         final = os.path.join(directory, "images")
         shutil.rmtree(final, ignore_errors=True)
         os.rename(config["images_path"], final)
         config["images_path"] = final
-        reg["profiles"][name] = {"layout": layout, "config": config, "images": profiles.reference_for(config)}
+        entry = {"layout": layout, "dir": key, "type": ptype, "config": config,
+                 "id": (current or {}).get("id") or uuid.uuid4().hex,
+                 "images": profiles.reference_for(config)}
+        reg["profiles"][name] = entry
+        if reg["active"] == name:
+            reg["switching"] = True         # an interruption here is finished by repair()
+            profiles.save_registry(reg)
+            profiles.write_active_config(args, reg)
+            reg["switching"] = False
         profiles.save_registry(reg)
         shared = any(p["config"].get("images_path") == previous for p in reg["profiles"].values())
         if previous and not shared and inside(previous, profiles.work_dir()):
             shutil.rmtree(previous, ignore_errors=True)     # replaced by the fresh download
     for home in all_data_homes(reg, args).values() if old is None else []:
-        existing = os.path.join(home, profiles.data_suffix(name, "own"))
+        existing = os.path.join(home, profiles.data_suffix(key, "own"))
         if os.path.isdir(existing):
-            out("Note: app data from an earlier '{}' profile will be used again: {}".format(name, existing))
-    out("Profile '{0}' is ready. Use it with:  sudo androix profile switch {0}".format(name))
-    if name == "gapps":
+            out("Note: app data from an earlier '{}' profile will be used again: {}".format(key, existing))
+    if reg["active"] == name:
+        out("The Android OS of '{}' is installed again. Start it with:  androix start".format(name))
+    else:
+        out("Profile '{0}' is ready. Use it with:  sudo androix profile switch {0}".format(name))
+    if ptype == "gapps":
         out("After its first start, register the device:  androix profile certify")
+    return OK
+
+
+# --------------------------------------------------------------------------------------
+# rename, information
+# --------------------------------------------------------------------------------------
+def rename(args, out=print):
+    need_root("rename {} {}".format(args.name, args.new_name))
+    name, new = args.name, args.new_name
+    if not profiles.valid_name(new):
+        raise ProfileError("'{}' is not a valid profile name (a-z, 0-9, - and _, at most 32)".format(new))
+    with profiles.locked():
+        reg = profiles.adopt(args) or existing_registry(args)
+        profiles.repair(args, reg)
+        entry = entry_of(reg, name)
+        if new in reg["profiles"]:
+            raise ProfileError("there is already a '{}' profile".format(new))
+        entry["dir"] = profiles.key_of(name, entry)     # data stays where it is
+        reg["profiles"][new] = reg["profiles"].pop(name)
+        if reg["active"] == name:
+            reg["active"] = new
+        profiles.save_registry(reg)
+    out("Renamed '{}' to '{}'.".format(name, new))
+    return OK
+
+
+def build_properties(image):
+    """build.prop read straight from an ext4 image (no mount, no root); {} when that is not possible."""
+    debugfs = shutil.which("debugfs") or "/usr/sbin/debugfs"
+    for path in ("/system/build.prop", "/build.prop"):
+        try:
+            r = subprocess.run([debugfs, "-R", "cat " + path, image], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        lines = r.stdout.decode("utf-8", "replace").splitlines()
+        found = dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+        if found:
+            return found
+    return {}
+
+
+def os_info(args, reg, name):
+    entry = entry_of(reg, name)
+    config = profiles.config_of(args) if name == reg["active"] else entry["config"]
+    images = config.get("images_path", "")
+    installed = have_images(config) and not entry.get("os_removed")
+    result = {"name": name, "active": name == reg["active"], "type": profiles.type_of(entry, config),
+              "installed": installed, "images_path": images, "channel": config.get("system_ota"),
+              "vendor_type": config.get("vendor_type")}
+    if installed:
+        props = build_properties(os.path.join(images, "system.img"))
+        built = config.get("system_datetime", "0")
+        result.update(
+            android_version=props.get("ro.build.version.release"),
+            security_patch=props.get("ro.build.version.security_patch"),
+            lineage_version=props.get("ro.lineage.version"),
+            build_date=time.strftime("%Y-%m-%d", time.gmtime(int(built)))
+            if built.isdigit() and int(built) else None,
+            images_bytes=sum(os.path.getsize(os.path.join(images, f)) for f in profiles.IMAGE_FILES))
+    return result
+
+
+def info(args, out=print):
+    reg = existing_registry(args)
+    result = os_info(args, reg, args.name or reg["active"])
+    if getattr(args, "json", False):
+        out(json.dumps(result, indent=2))
+        return OK
+    for key, value in result.items():
+        if key == "images_bytes":
+            key, value = "images_size", "{:.2f} GiB".format(value / 1024 ** 3)
+        out("{:<16} {}".format(key.replace("_", " "), "unknown" if value is None else value))
     return OK
 
 
@@ -281,6 +463,8 @@ def switch(args, out=print, ask=input):
         if not have_images(target["config"]):
             raise ProfileError("the images of '{}' are missing; run:  sudo androix profile add {} --force".format(
                 name, name))
+        if target.get("os_removed"):
+            raise ProfileError("the Android OS of '{0}' was removed; run:  sudo androix profile add {0}".format(name))
         out("Switching from '{}' to '{}'.".format(current, name))
         out("Each profile has its OWN apps, accounts and files. Nothing of '{0}' is deleted or copied: "
             "it is all there again when you switch back.".format(current))
@@ -366,8 +550,9 @@ def make_backup(args, reg, name, out=print):
     """Caller holds the lock and has made sure the profile is not running. Returns the directory."""
     entry = entry_of(reg, name)
     user = invoking_user(args)
-    sources = {"data": data_dir(data_home_of(reg, user), name, entry["layout"]),
-               "overlay_rw": profiles.root_paths(name, entry["layout"])["overlay_rw"]}
+    key = profiles.key_of(name, entry)
+    sources = {"data": data_dir(data_home_of(reg, user), key, entry["layout"]),
+               "overlay_rw": profiles.root_paths(key, entry["layout"])["overlay_rw"]}
     if not os.path.isdir(sources["data"]):
         out("Note: {} has no Android data for '{}' ({})".format(user.pw_name, name, sources["data"]))
     sources = {k: v for k, v in sources.items() if os.path.isdir(v)}
@@ -386,7 +571,10 @@ def make_backup(args, reg, name, out=print):
     os.mkdir(partial, 0o700)
     compress, ext = ("--zstd", "tar.zst") if shutil.which("zstd") else ("--gzip", "tar.gz")
     config = profiles.config_of(args) if name == reg["active"] else entry["config"]
-    manifest = {"format": 1, "profile": name, "created": stamp, "uid": user.pw_uid,
+    if not entry.get("id"):
+        entry["id"] = uuid.uuid4().hex          # lets restore find the profile after a rename
+        profiles.save_registry(reg)
+    manifest = {"format": 1, "profile": name, "profile_id": entry["id"], "created": stamp, "uid": user.pw_uid,
                 "system_type": profiles.type_from_ota(config.get("system_ota")),
                 "system_datetime": config.get("system_datetime"), "files": {}}
     try:
@@ -427,7 +615,7 @@ def read_manifest(directory):
     try:
         with open(os.path.join(directory, "manifest.json")) as f:
             m = json.load(f)
-        assert m["format"] == 1 and m["profile"] in profiles.NAMES and m["files"]
+        assert m["format"] == 1 and profiles.valid_name(m["profile"]) and m["files"]
         for part, info in m["files"].items():
             assert part in BACKUP_PARTS and os.path.basename(info["name"]) == info["name"] and info["sha256"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, AssertionError):
@@ -439,10 +627,14 @@ def restore(args, out=print, ask=input):
     need_root("restore <backup directory>")
     source = os.path.abspath(args.backup_dir)
     manifest = read_manifest(source)
-    name = manifest["profile"]
+    into = getattr(args, "into", None)
+    name = into or manifest["profile"]
     user = invoking_user(args)
     with profiles.locked():
         reg = profiles.adopt(args) or existing_registry(args)
+        renamed = [n for n, e in reg["profiles"].items()
+                   if manifest.get("profile_id") and e.get("id") == manifest["profile_id"]]
+        name = renamed[0] if renamed and not into else name
         entry = entry_of(reg, name)
         if name == reg["active"]:
             require_stopped(args)
@@ -456,8 +648,9 @@ def restore(args, out=print, ask=input):
             if not os.path.isfile(path) or sha256_file(path) != info["sha256"]:
                 raise ProfileError("{} is missing or damaged; nothing was changed".format(path))
 
-        targets = {"data": data_dir(data_home_of(reg, user), name, entry["layout"]),
-                   "overlay_rw": profiles.root_paths(name, entry["layout"])["overlay_rw"]}
+        key = profiles.key_of(name, entry)
+        targets = {"data": data_dir(data_home_of(reg, user), key, entry["layout"]),
+                   "overlay_rw": profiles.root_paths(key, entry["layout"])["overlay_rw"]}
         parts = dict(manifest["files"])
         if "overlay_rw" in parts and manifest.get("system_datetime") != config.get("system_datetime"):
             del parts["overlay_rw"]
@@ -507,6 +700,86 @@ def inside(path, parent):
     return os.path.realpath(path).startswith(os.path.realpath(parent) + os.sep)
 
 
+def mounted_below(path):
+    path = os.path.realpath(path)
+    try:
+        with open("/proc/self/mountinfo") as f:
+            points = [line.split()[4] for line in f]
+    except OSError:
+        return False
+    return any(p == path or p.startswith(path + os.sep) for p in points)
+
+
+def refuse_mounted(paths):
+    for path in paths:
+        if mounted_below(path):
+            raise ProfileError("something is mounted at {}; run:  androix stop".format(path))
+
+
+def safety_backup(args, reg, name, out):
+    entry = entry_of(reg, name)
+    key = profiles.key_of(name, entry)
+    user = invoking_user(args)
+    if any(os.path.isdir(p) for p in (data_dir(data_home_of(reg, user), key, entry["layout"]),
+                                      profiles.root_paths(key, entry["layout"])["overlay_rw"])):
+        out("Backup written to " + make_backup(args, reg, name, out))
+    else:
+        out("Nothing to back up for '{}' yet.".format(name))
+
+
+def os_remove(args, out=print, ask=input):
+    """Delete a profile's images and system changes; the profile and its app data stay."""
+    need_root("os-remove " + args.name)
+    name = args.name
+    with profiles.locked():
+        reg = profiles.adopt(args) or existing_registry(args)
+        profiles.repair(args, reg)
+        entry = entry_of(reg, name)
+        active = name == reg["active"]
+        if entry.get("os_removed"):
+            out("The Android OS of '{}' is removed already.".format(name))
+            return OK
+        config = profiles.config_of(args) if active else entry["config"]
+        images = config.get("images_path", "")
+        if not images or not inside(images, profiles.work_dir()):
+            raise ProfileError("the images in '{}' are provided by the system or by you; AndroiX does not "
+                               "delete them".format(images))
+        if any(p["config"].get("images_path") == images for n, p in reg["profiles"].items() if n != name):
+            raise ProfileError("another profile uses the same images")
+        if active:
+            if not getattr(args, "active", False):
+                raise ProfileError("'{}' is active; add --active to really delete the OS in use".format(name))
+            require_stopped(args)
+        doomed = [images] + list(profiles.root_paths(profiles.key_of(name, entry), entry["layout"]).values())
+        doomed = [p for p in doomed if os.path.isdir(p) and not os.path.islink(p)]
+        refuse_mounted(doomed)
+        out("Deleting the Android OS of '{}' removes:".format(name))
+        for path in doomed:
+            out("  " + path)
+        out("Apps' data and your files are kept. Changes made to the system itself are lost.")
+        if active:
+            out("This is the ACTIVE profile: AndroiX will not start until you reinstall it or switch.")
+        if not confirm(args, "Delete the Android OS?", ask):
+            out("Nothing changed.")
+            return FAIL
+        if args.backup:
+            safety_backup(args, reg, name, out)
+        # record first: an interrupted deletion then still reads as "removed"
+        entry["type"] = profiles.type_of(entry, config)
+        entry["config"] = dict(config, system_datetime="0", vendor_datetime="0")   # download again next time
+        entry["os_removed"] = True
+        entry.pop("images", None)
+        if active:
+            cfg = tools.config.load(args)
+            cfg["waydroid"]["system_datetime"] = cfg["waydroid"]["vendor_datetime"] = "0"
+            tools.config.save(args, cfg)
+        profiles.save_registry(reg)
+        for path in doomed:
+            shutil.rmtree(path)
+    out("Removed. Reinstall with:  sudo androix profile add {}".format(name))
+    return OK
+
+
 def remove(args, out=print, ask=input):
     need_root("remove " + args.name)
     name = args.name
@@ -516,14 +789,16 @@ def remove(args, out=print, ask=input):
         if name == reg["active"]:
             raise ProfileError("'{}' is active; switch to another profile first".format(name))
         layout = entry["layout"]
-        doomed = list(profiles.root_paths(name, layout).values())
+        key = profiles.key_of(name, entry)
+        doomed = list(profiles.root_paths(key, layout).values())
         images = entry["config"].get("images_path", "")
         shared = any(p["config"].get("images_path") == images for n, p in reg["profiles"].items() if n != name)
         if images and not shared and inside(images, profiles.work_dir()):
             doomed.append(images)       # never preinstalled or user-supplied images elsewhere
         if not args.keep_data:
-            doomed += [data_dir(home, name, layout) for home in all_data_homes(reg, args).values()]
+            doomed += [data_dir(home, key, layout) for home in all_data_homes(reg, args).values()]
         doomed = [p for p in doomed if os.path.isdir(p) and not os.path.islink(p)]
+        refuse_mounted(doomed)
         out("Removing the '{}' profile deletes:".format(name))
         for path in doomed:
             out("  " + path)
@@ -533,12 +808,14 @@ def remove(args, out=print, ask=input):
         if not confirm(args, "Delete?", ask):
             out("Nothing changed.")
             return FAIL
+        if getattr(args, "backup", False):
+            safety_backup(args, reg, name, out)
         del reg["profiles"][name]
         profiles.save_registry(reg)
         for path in doomed:
             shutil.rmtree(path)
         if layout == "own":
-            shutil.rmtree(profiles.profile_dir(name), ignore_errors=True)
+            shutil.rmtree(profiles.profile_dir(key), ignore_errors=True)
     out("Removed.")
     return OK
 
@@ -572,7 +849,8 @@ def certify(args, out=print):
 
 
 COMMANDS = {"list": list_profiles, "add": add, "switch": switch, "verify": verify, "backup": backup,
-            "restore": restore, "remove": remove, "certify": certify}
+            "restore": restore, "remove": remove, "certify": certify, "rename": rename, "info": info,
+            "os-remove": os_remove}
 
 
 def profile_command(args, out=print):

@@ -64,6 +64,9 @@ struct options {
 	bool wire_log;             /* log every Wayland request */
 	bool full_frame;           /* ignore client damage, always present the whole buffer (diagnostic) */
 	bool probe;
+	bool probe_gpu;
+	bool no_dmabuf;            /* do not offer linux-dmabuf (software rendering) */
+	const char *gpu_node;      /* DRM render node, NULL = first usable one */
 	enum win_mode mode;        /* desktop: one window for Android's desktop; multi: one window per task */
 	const char *icon_dir;      /* Waydroid icon directory (<package>.png), NULL = no window icons */
 	struct input_cfg input;    /* Phase 6 */
@@ -87,6 +90,9 @@ struct stats {
 	struct { char name[48]; uint32_t version; uint32_t count; } binds[STATS_MAX_BINDS];
 	int nbinds;
 	uint32_t clients;
+	const char *gpu_node;                       /* NULL: linux-dmabuf not offered */
+	uint64_t dmabuf_frames, shm_frames;         /* buffers Android committed, by kind */
+	uint64_t dmabuf_failed, dmabuf_reads, dmabuf_read_ns_total;
 	int toplevels;
 	const struct input *input;
 };
@@ -197,6 +203,8 @@ void x11_window_set_transient(struct xwin *w, struct xwin *parent);             
 void x11_window_show(struct xwin *w);
 void x11_window_hide(struct xwin *w);
 void x11_window_raise(struct xwin *w);
+void x11_window_resize(struct xwin *w, int width, int height);
+void x11_window_move_by(struct xwin *w, int dx, int dy);
 void x11_window_set_fullscreen(struct xwin *w, bool on);
 void x11_window_set_maximized(struct xwin *w, bool on);
 void x11_window_minimize(struct xwin *w);

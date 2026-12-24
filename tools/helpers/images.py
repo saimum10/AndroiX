@@ -199,6 +199,11 @@ def mount_rootfs(args, images_dir, session):
                 args, "/vendor/odm", tools.config.defaults["rootfs"] + "/odm_extra")
 
     make_prop(args, session, args.work + "/waydroid.prop")
+    # AndroiX: hardware or software rendering, from the current setting (not the one at init time)
+    try:
+        helpers.rendering.apply(args, session, args.work + "/waydroid.prop")
+    except Exception as e:     # the container still starts with the properties from init
+        logging.warning("Could not apply the rendering mode: {}".format(e))
     helpers.mount.bind_file(args, args.work + "/waydroid.prop",
                             tools.config.defaults["rootfs"] + "/vendor/waydroid.prop")
 

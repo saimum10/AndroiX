@@ -88,6 +88,7 @@ def update_entry(apps_dir, icons_dir, app):
     key_file.set_string(GROUP, "Type", "Application")
     key_file.set_string(GROUP, "Name", app.get("name") or package)
     key_file.set_string(GROUP, "Exec", f"androix app launch {package}")
+    key_file.set_string(GROUP, "TryExec", "androix")     # menus hide it once the package is removed
     key_file.set_string(GROUP, "Icon", str(icons / f"{package}.png"))
     # GNOME matches a window to its dock/overview icon by WM_CLASS
     key_file.set_string(GROUP, "StartupWMClass", PREFIX + package)

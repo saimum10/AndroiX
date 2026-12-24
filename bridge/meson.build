@@ -2,7 +2,7 @@
 # shows what Android draws in X11 windows (Phase 4: one window; Phase 5: optionally one per task).
 # Build deps (Debian 13): scripts/install-deps-debian13.sh --bridge-dev
 project('androix-bridge', 'c',
-  version : '0.7.0',
+  version : '0.8.0',
   license : 'GPL-3.0-or-later',
   meson_version : '>= 1.0.0',
   # werror is off for users (a newer compiler must not break their build); CI builds with -Dwerror=true
@@ -20,7 +20,30 @@ xkb_deps   = [dependency('xkbcommon'), dependency('xkbcommon-x11'), dependency('
 # the host input method (IBus, Fcitx): optional, everything else works without it
 xim        = dependency('xcb-imdkit', required : get_option('xim'))
 
+# GPU buffers (linux-dmabuf). Without GBM the bridge still builds and reports "no GPU buffers".
+gbm = dependency('gbm', required : get_option('dmabuf'))
+gbm_args = gbm.found() ? ['-DHAVE_GBM'] : []
+gbm_deps = gbm.found() ? [gbm] : []
+dmabuf_xml = wl_protos.get_variable('pkgdatadir') / 'unstable' / 'linux-dmabuf' / 'linux-dmabuf-unstable-v1.xml'
+dmabuf_server_h = custom_target('linux-dmabuf-server-header', input : dmabuf_xml,
+  output : 'linux-dmabuf-unstable-v1-server-protocol.h', command : [wl_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
+dmabuf_code = custom_target('linux-dmabuf-code', input : dmabuf_xml, output : 'linux-dmabuf-unstable-v1-protocol.c',
+  command : [wl_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+dmabuf_lib = static_library('linux-dmabuf-protocol', dmabuf_code, dmabuf_server_h,
+  dependencies : [wl_server], c_args : ['-w'])
+
 xdg_xml = wl_protos.get_variable('pkgdatadir') / 'stable' / 'xdg-shell' / 'xdg-shell.xml'
+
+vp_xml = wl_protos.get_variable('pkgdatadir') / 'stable' / 'viewporter' / 'viewporter.xml'
+vp_server_h = custom_target('viewporter-server-header', input : vp_xml, output : 'viewporter-server-protocol.h',
+  command : [wl_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
+vp_client_h = custom_target('viewporter-client-header', input : vp_xml, output : 'viewporter-client-protocol.h',
+  command : [wl_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+vp_code = custom_target('viewporter-code', input : vp_xml, output : 'viewporter-protocol.c',
+  command : [wl_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+vp_lib = static_library('viewporter-protocol', vp_code, vp_server_h, dependencies : [wl_server], c_args : ['-w'])
+vp_client_lib = static_library('viewporter-client-protocol', vp_code, vp_client_h,
+  dependencies : [wl_client], c_args : ['-w'])
 
 ptr_protos = []
 ptr_code = []
@@ -59,11 +82,11 @@ inputmap_lib = static_library('androix-inputmap', 'src/inputmap.c', include_dire
 
 executable('androix-bridge',
   ['src/main.c', 'src/util.c', 'src/stats.c', 'src/x11.c', 'src/wl.c', 'src/input.c', 'src/ime.c',
-   'src/clipsync.c',
-   xdg_server_h] + ptr_protos,
-  c_args : bridge_args + (xim.found() ? ['-DHAVE_XIM'] : []),
-  link_with : [xdg_lib, ptr_lib, winmap_lib, inputmap_lib],
-  dependencies : [wl_server] + xcb_deps + xkb_deps + (xim.found() ? [xim] : []),
+   'src/clipsync.c', 'src/xdnd.c', 'src/dropuri.c', 'src/compose.c', 'src/dmabuf.c', 'src/pixconv.c',
+   xdg_server_h, vp_server_h, dmabuf_server_h] + ptr_protos,
+  c_args : bridge_args + gbm_args + (xim.found() ? ['-DHAVE_XIM'] : []),
+  link_with : [xdg_lib, vp_lib, ptr_lib, winmap_lib, inputmap_lib, dmabuf_lib],
+  dependencies : [wl_server] + xcb_deps + xkb_deps + gbm_deps + (xim.found() ? [xim] : []),
   install : true,
   install_dir : get_option('prefix') / 'lib' / 'androix' / 'bin')
 
@@ -89,6 +112,23 @@ executable('androix-test-client',
 # Test-only server around the clipboard module (tests/test_clipsync.py plays Android); not installed
 executable('androix-clipsync-harness', ['test/clipsync-harness.c', 'src/clipsync.c', 'src/util.c'],
   include_directories : bridge_inc, dependencies : [wl_server, dependency('xcb'), dependency('xcb-shm')])
+
+# Test only, not installed: a server around the linux-dmabuf module (tests/test_dmabuf.py)
+executable('androix-dmabuf-harness',
+  ['test/dmabuf-harness.c', 'src/dmabuf.c', 'src/pixconv.c', dmabuf_server_h],
+  c_args : gbm_args, include_directories : bridge_inc, link_with : dmabuf_lib,
+  dependencies : [wl_server] + gbm_deps)
+test('pixconv', executable('test-pixconv', ['test/test-pixconv.c', 'src/pixconv.c'], include_directories : bridge_inc))
+
+# Stands in for the hwcomposer in multi-window mode (subsurfaces); test only, not installed
+executable('androix-sub-client', ['test/sub-client.c', xdg_client_h, vp_client_h],
+  link_with : [xdg_client_lib, vp_client_lib], dependencies : [wl_client])
+# AndroiX (Phase 4): test only, the drag source for tests/test_phase4.py
+executable('androix-xdnd-source', 'test/xdnd-source.c', dependencies : [dependency('xcb')])
+
+# AndroiX (Phase 4): the dropped-file list parser
+test('dropuri', executable('test-dropuri', ['test/test-dropuri.c', 'src/dropuri.c'], include_directories : bridge_inc))
+test('compose', executable('test-compose', ['test/test-compose.c', 'src/compose.c'], include_directories : bridge_inc))
 
 # Unit test of the pure code: `meson test -C build` (tests/test_winmap.py drives it with PNG files too)
 test_winmap = executable('test-winmap', ['test/test-winmap.c'],

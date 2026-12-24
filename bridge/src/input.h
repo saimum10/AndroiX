@@ -13,6 +13,10 @@ struct input_host {
 	void *data;
 	/* the toplevel surface shown in an X window (NULL: none yet) and its buffer scale */
 	struct wl_resource *(*surface_of)(void *data, struct xwin *w, int *scale);
+	/* composed multi-window toplevels: pointer and touch go to the layer under them */
+	bool (*to_display)(void *data, struct xwin *w, double x, double y, double *gx, double *gy, double *zoom);
+	struct wl_resource *(*layer_at)(void *data, struct xwin *w, double gx, double gy);
+	void (*origin)(void *data, struct wl_resource *layer, int *x, int *y);
 };
 
 /* Registers wl_seat, wl_data_device_manager, pointer constraints and relative pointer globals. */

@@ -1,6 +1,10 @@
 #!/bin/sh
 set -e
-if [ "$1" = configure ]; then
-	androix upgrade -o || :
-fi
+
 #DEBHELPER#
+
+# After the debhelper steps: the container service already runs the new code.
+# A fresh install has nothing to refresh, so only an initialised system is touched.
+if [ "$1" = configure ] && [ -f /var/lib/waydroid/waydroid.cfg ]; then
+	androix upgrade -o || echo "androix: could not refresh the Android configuration, run: sudo androix upgrade -o" >&2
+fi

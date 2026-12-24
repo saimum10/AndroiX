@@ -15,15 +15,17 @@ import fcntl
 import json
 import logging
 import os
+import re
 from contextlib import contextmanager, suppress
 
 import tools.config
 import tools.helpers.images
 import tools.helpers.lxc
 
-ADDABLE = {"vanilla": "VANILLA", "gapps": "GAPPS"}
+# Profile type -> the engine's system type ("custom": the user's own images or channels)
+TYPES = {"vanilla": "VANILLA", "gapps": "GAPPS", "foss": "FOSS", "custom": None}
 SYSTEM_TYPES = {"VANILLA": "vanilla", "GAPPS": "gapps", "FOSS": "foss"}
-NAMES = ("vanilla", "gapps", "foss", "custom")
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")     # also a safe directory name
 # waydroid.cfg keys that belong to a profile
 CFG_KEYS = ("images_path", "system_ota", "vendor_ota", "system_datetime", "vendor_datetime", "vendor_type")
 IMAGE_FILES = ("system.img", "vendor.img")
@@ -41,8 +43,31 @@ def registry_path():
     return os.path.join(work_dir(), "androix-profiles.json")
 
 
-def profile_dir(name):
-    return os.path.join(work_dir(), "profiles", name)
+def profile_dir(key):
+    return os.path.join(work_dir(), "profiles", key)
+
+
+def valid_name(name):
+    return isinstance(name, str) and NAME_RE.fullmatch(name) is not None
+
+
+def key_of(name, entry):
+    """The directory key of a profile. It never changes, so renaming moves no data."""
+    return entry.get("dir") or name
+
+
+def new_key(reg, name):
+    """A directory key that no registered profile uses (a renamed profile keeps its old one)."""
+    used = {key_of(n, e) for n, e in reg["profiles"].items()}
+    key, number = name, 1
+    while key in used:
+        number += 1
+        key = "{}-{}".format(name, number)
+    return key
+
+
+def type_of(entry, config):
+    return entry.get("type") or SYSTEM_TYPES.get(type_from_ota(config.get("system_ota")), "custom")
 
 
 def type_from_ota(url):
@@ -81,7 +106,7 @@ def load_registry():
         raise ProfileError("cannot read {}: {}".format(registry_path(), e))
     profiles = reg.get("profiles") if isinstance(reg, dict) else None
     ok = isinstance(profiles, dict) and reg.get("active") in profiles and all(
-        name in NAMES and isinstance(p, dict) and p.get("layout") in ("legacy", "own")
+        valid_name(name) and isinstance(p, dict) and valid_name(p.get("dir") or name) and p.get("layout") in ("legacy", "own")
         and isinstance(p.get("config"), dict) for name, p in profiles.items())
     if not ok:
         raise ProfileError("{} is damaged (unexpected content)".format(registry_path()))
@@ -156,7 +181,8 @@ def active_data_suffix():
         reg = None
     if reg is None:
         return data_suffix("", "legacy")
-    return data_suffix(reg["active"], reg["profiles"][reg["active"]]["layout"])
+    entry = reg["profiles"][reg["active"]]
+    return data_suffix(key_of(reg["active"], entry), entry["layout"])
 
 
 def apply():
@@ -165,7 +191,8 @@ def apply():
     if reg is None:
         return None
     name = reg["active"]
-    use_paths(name, reg["profiles"][name]["layout"])
+    entry = reg["profiles"][name]
+    use_paths(key_of(name, entry), entry["layout"])
     return name
 
 
@@ -184,7 +211,7 @@ def write_active_config(args, reg):
         else:
             cfg.remove_option("waydroid", key)
     tools.config.save(args, cfg)
-    use_paths(reg["active"], entry["layout"])
+    use_paths(key_of(reg["active"], entry), entry["layout"])
     make_overlay_dirs()
     for key in ("arch", "vendor_type", "images_path", "system_ota", "vendor_ota"):
         setattr(args, key, cfg["waydroid"].get(key, "None"))
@@ -208,9 +235,12 @@ def before_container_start(args, session):
             return
         repair(args, reg)
         name = apply()
-        layout = reg["profiles"][name]["layout"]
+        entry = reg["profiles"][name]
+        if entry.get("os_removed"):
+            raise ProfileError("the Android OS of the '{0}' profile was removed; reinstall it (sudo androix "
+                               "profile add {0}) or switch to another profile".format(name))
         data_home = str(session.get("xdg_data_home", ""))
-        expected = os.path.join(data_home, data_suffix(name, layout))
+        expected = os.path.join(data_home, data_suffix(key_of(name, entry), entry["layout"]))
         if str(session.get("waydroid_data", "")) != expected:
             raise ProfileError("this session was prepared for another profile; "
                                "run 'androix stop' and 'androix start' again")
@@ -251,6 +281,7 @@ def refresh_active(args):
             entry["config"] = config_of(args)
             with suppress(OSError):
                 entry["images"] = reference_for(entry["config"])
+                entry.pop("os_removed", None)       # both images are on disk again
             save_registry(reg)
     except Exception as e:
         logging.warning("Could not update the profile record: %s", e)
@@ -263,6 +294,9 @@ def guard_init(args):
         return
     name = reg["active"]
     entry = reg["profiles"][name]
+    if entry.get("type") == "custom":
+        raise ProfileError("'{}' uses custom images; `init` would replace them with other ones. Add a new "
+                           "profile instead (sudo androix profile add NAME --type ...)".format(name))
     current = type_from_ota(tools.config.load(args)["waydroid"].get("system_ota"))
     wanted = getattr(args, "system_type", None)
     if current:
@@ -274,5 +308,7 @@ def guard_init(args):
                 "AndroiX is initialized as '{0}'. Installing {1} images over it would reuse {0}'s app data. "
                 "Use a separate profile instead:  sudo androix profile add {2}  &&  "
                 "sudo androix profile switch {2}".format(name, wanted.upper(), other))
-    if entry["layout"] == "own" and not getattr(args, "images_path", None):
-        args.images_path = entry["config"].get("images_path", "")
+    images = entry["config"].get("images_path", "")
+    managed = images.startswith(os.path.join(work_dir(), "profiles") + os.sep)
+    if (entry["layout"] == "own" or managed) and not getattr(args, "images_path", None):
+        args.images_path = images

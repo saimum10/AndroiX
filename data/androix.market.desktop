@@ -4,7 +4,6 @@ Comment=Android Market Protocol Handler
 Exec=androix app intent android.intent.action.VIEW %u
 Icon=androix
 Type=Application
-Encoding=UTF-8
 Terminal=false
 NoDisplay=true
 Categories=Utility;

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 #   androix clipboard                                 the setting and what has crossed
-#   androix clipboard both|to-android|to-host|off     change it (applies at once)
+#   androix clipboard on|off|both|to-android|to-host  change it (applies at once)
 from tools.actions import display, inputctl, runtime
 from tools.helpers import clipcfg
 
@@ -17,6 +17,8 @@ def clipboard_command(args, out=print, send=inputctl.send_control):
             out("display:    {} -> Android, {} -> PC (newer images; older ones use the session service)".format(
                 stats.get("clip_to_android", 0), stats.get("clip_to_host", 0)))
         return runtime.EXIT_OK
+    if mode == "on":
+        mode = clipcfg.resume()
     try:
         clipcfg.save(mode)
     except (ValueError, OSError) as e:

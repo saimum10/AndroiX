@@ -8,6 +8,7 @@
  */
 #define _GNU_SOURCE
 #include "bridge.h"
+#include "dmabuf.h"
 
 #include <errno.h>
 #include <getopt.h>
@@ -52,6 +53,9 @@ static void usage(FILE *out)
 	"  --wire-log           log every Wayland request/event (very verbose)\n"
 	"  -v, --verbose        debug logging\n"
 	"  --probe              print facts about the X display as JSON and exit\n"
+	"  --gpu-node PATH      DRM render node for GPU buffers (default: first usable /dev/dri/renderD*)\n"
+	"  --no-dmabuf          offer wl_shm only (software rendering)\n"
+	"  --probe-gpu          test GPU buffer support, print JSON and exit (needs no X server)\n"
 	"  --version, --help\n"
 	"\n"
 	"Signals: SIGUSR1 shows the window(s), SIGUSR2 logs statistics, SIGTERM/SIGINT quit.\n");
@@ -88,6 +92,7 @@ enum {
 	OPT_REFRESH, OPT_PRESENT, OPT_FULL_FRAME, OPT_STATS_FILE, OPT_STATS_INTERVAL, OPT_RUN_FOR, OPT_WIRE,
 	OPT_PROBE, OPT_MODE, OPT_ICON_DIR, OPT_VERSION, OPT_HELP,
 	OPT_KEYBOARD, OPT_POINTER, OPT_RIGHT, OPT_PASTE, OPT_CLIPBOARD, OPT_HOTKEY,
+	OPT_GPU_NODE, OPT_NO_DMABUF, OPT_PROBE_GPU,
 };
 
 static const struct option long_opts[] = {
@@ -115,6 +120,9 @@ static const struct option long_opts[] = {
 	{ "paste", required_argument, 0, OPT_PASTE },
 	{ "clipboard", required_argument, 0, OPT_CLIPBOARD },
 	{ "hotkey", required_argument, 0, OPT_HOTKEY },
+	{ "gpu-node", required_argument, 0, OPT_GPU_NODE },
+	{ "no-dmabuf", no_argument, 0, OPT_NO_DMABUF },
+	{ "probe-gpu", no_argument, 0, OPT_PROBE_GPU },
 	{ "verbose", no_argument, 0, 'v' },
 	{ "version", no_argument, 0, OPT_VERSION },
 	{ "help", no_argument, 0, OPT_HELP },
@@ -130,6 +138,43 @@ static int parse_double(const char *s, double lo, double hi, double *out)
 		return -1;
 	*out = v;
 	return 0;
+}
+
+/* AndroiX (Phase 4): the saved clipboard setting also applies when systemd starts the bridge without
+ * --clipboard. No file: the default. A file that cannot be understood: off. */
+static void load_saved_clipboard(struct input_cfg *cfg)
+{
+	const char *base = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	char path[4096], buf[512], err[128], *p, *end = NULL;
+	FILE *f;
+	size_t n;
+
+	if (base && *base)
+		snprintf(path, sizeof(path), "%s/androix/clipboard.json", base);
+	else if (home && *home)
+		snprintf(path, sizeof(path), "%s/.config/androix/clipboard.json", home);
+	else
+		return;
+	f = fopen(path, "r");
+	if (!f) {
+		if (errno != ENOENT)
+			input_cfg_set(cfg, "clipboard", "off", err, sizeof(err));
+		return;
+	}
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = '\0';
+	p = strstr(buf, "\"mode\"");
+	if (p) {
+		p += 6;
+		p += strspn(p, " \t\r\n:");
+		if (*p == '"')
+			end = strchr(++p, '"');
+	}
+	if (end)
+		*end = '\0';
+	if (!end || input_cfg_set(cfg, "clipboard", p, err, sizeof(err)) != 0)
+		input_cfg_set(cfg, "clipboard", "off", err, sizeof(err));
 }
 
 int main(int argc, char **argv)
@@ -149,6 +194,7 @@ int main(int argc, char **argv)
 
 	signal(SIGPIPE, SIG_IGN);
 	input_cfg_defaults(&o.input);
+	load_saved_clipboard(&o.input);         /* --clipboard below overrides it */
 	while ((c = getopt_long(argc, argv, "hv", long_opts, NULL)) != -1) {
 		switch (c) {
 		case OPT_SOCKET: o.socket_name = optarg; break;
@@ -228,6 +274,9 @@ int main(int argc, char **argv)
 			}
 			break;
 		}
+		case OPT_GPU_NODE: o.gpu_node = optarg; break;
+		case OPT_NO_DMABUF: o.no_dmabuf = true; break;
+		case OPT_PROBE_GPU: o.probe_gpu = true; break;
 		case 'v': g_log_level = LOG_DEBUG_; break;
 		case OPT_VERSION:
 			printf("androix-bridge %s\n", ANDROIX_BRIDGE_VERSION);
@@ -245,6 +294,22 @@ int main(int argc, char **argv)
 		fprintf(stderr, "androix-bridge: unexpected argument '%s'\n", argv[optind]);
 		usage(stderr);
 		return 2;
+	}
+
+	if (o.probe_gpu) {
+		char why[160] = "";
+		struct dmabuf_dev *dev = dmabuf_dev_open(o.gpu_node, why, sizeof(why));
+		bool ok = dev && dmabuf_dev_selftest(dev, why, sizeof(why));
+		const char *p;
+
+		printf("{\"dmabuf\": %s, \"node\": \"%s\", \"reason\": \"", ok ? "true" : "false",
+		       dev ? dmabuf_dev_node(dev) : "");
+		for (p = ok ? "" : why; *p; p++)
+			if (*p != '"' && *p != '\\' && (unsigned char)*p >= ' ')
+				putchar(*p);
+		printf("\"}\n");
+		dmabuf_dev_close(dev);
+		return 0;
 	}
 
 	if (o.probe) {

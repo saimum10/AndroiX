@@ -85,7 +85,7 @@ def main():
             actions.remote_init_client(args)
 
         if not actions.initializer.is_initialized(args) and \
-                args.action not in ("init", "container", "first-launch", "log", "bugreport", "doctor", "display", "show", "mode", "windows", "input", "clipboard", "audio", "manager", "desktop") \
+                args.action not in ("init", "container", "first-launch", "log", "bugreport", "doctor", "display", "show", "mode", "windows", "input", "clipboard", "drop", "usb", "audio", "manager", "desktop") \
                 and not (args.action == "app" and args.subaction in ("open", "set-default-handler", "info")):
             print('AndroiX is not initialized, run "androix init"')
             return 0
@@ -188,6 +188,10 @@ def main():
             rc = actions.inputctl.input_command(args)
         elif args.action == "clipboard":
             rc = actions.clipctl.clipboard_command(args)
+        elif args.action == "drop":
+            rc = actions.dropctl.drop_command(args)
+        elif args.action == "usb":
+            rc = actions.usbctl.usb_command(args)
         elif args.action == "audio":
             rc = actions.audioctl.audio_command(args)
         elif args.action == "windows":

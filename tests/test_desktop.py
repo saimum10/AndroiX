@@ -42,6 +42,7 @@ class Entries(unittest.TestCase):
         k = keys(self.dir / "waydroid.org.a.b.desktop")
         self.assertEqual(k.get_string("Desktop Entry", "Name"), "A & B")
         self.assertEqual(k.get_string("Desktop Entry", "Exec"), "androix app launch org.a.b")
+        self.assertEqual(k.get_string("Desktop Entry", "TryExec"), "androix")
         self.assertEqual(k.get_string("Desktop Entry", "Icon"), "/icons/org.a.b.png")
         self.assertEqual(k.get_string("Desktop Entry", "StartupWMClass"), "waydroid.org.a.b")
 

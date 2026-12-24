@@ -39,8 +39,7 @@ class Model(unittest.TestCase):
 
     def test_profiles_and_root_commands(self):
         rows = model.parse_profiles(json.dumps([{"name": "vanilla", "active": True}]))
-        self.assertEqual([(r["name"], r.get("missing", False)) for r in rows],
-                         [("vanilla", False), ("gapps", True)])
+        self.assertEqual([r["name"] for r in rows], ["vanilla"])
         self.assertEqual(model.parse_profiles("Error: x"), [])
         argv = model.profile_argv("switch", "gapps", backup=True)
         self.assertTrue(argv[0].endswith("pkexec"))
@@ -118,7 +117,7 @@ class Window(unittest.TestCase):
             if words[:1] == ["status"]:
                 return 0, json.dumps(self.status)
             if words[:2] == ["profile", "list"]:
-                return 0, json.dumps([{"name": "vanilla", "active": True}, {"name": "gapps", "active": False,
+                return 0, json.dumps([{"name": "vanilla", "active": True, "type": "vanilla"}, {"name": "gapps", "active": False,
                                                                             "images_present": True}])
             return self.result
 
@@ -148,8 +147,18 @@ class Window(unittest.TestCase):
         self.assertEqual(self.win.state, "stopped")
         self.assertTrue(self.win.buttons["start"].props["sensitive"])
         self.assertFalse(self.win.buttons["stop"].props["sensitive"])
-        self.assertEqual(self.rows()["vanilla"].props["subtitle"], "In use")
+        self.assertEqual(self.rows()["vanilla"].props["subtitle"], "Vanilla · In use")
         self.assertIn("One", self.rows())
+
+    def test_profile_dialogs_open(self):
+        self.win.new_profile()
+        self.win.new_profile("mine")
+        self.win.rename_profile("gapps")
+        self.win.delete_profile("remove", "gapps", False)
+        self.win.delete_profile("os-remove", "vanilla", True)
+        self.result = (0, json.dumps({"name": "vanilla", "type": "vanilla", "installed": True}))
+        self.win.show_info("vanilla")
+        self.assertIn(["profile", "info", "vanilla", "--json"], self.calls)
 
     def test_start_open_and_busy(self):
         self.win.buttons["start"].handlers["clicked"](None)

@@ -12,6 +12,8 @@ CHUNK_RESOURCE_MAP = 0x0180
 CHUNK_START_ELEMENT = 0x0102
 RES_VERSION_CODE = 0x0101021b
 RES_VERSION_NAME = 0x0101021c
+RES_MIN_SDK = 0x0101020c
+RES_NAMES = {RES_VERSION_CODE: "versionCode", RES_VERSION_NAME: "versionName", RES_MIN_SDK: "minSdkVersion"}
 TYPE_STRING = 0x03
 MAX_MANIFEST = 16 * 1024 * 1024
 
@@ -49,13 +51,30 @@ def _string_pool(data, start):
     return out
 
 
+def _attributes(data, ext, strings, resources):
+    _name, attr_start, attr_size, count = struct.unpack_from("<4xIHHH", data, ext)
+    attrs = {}
+    for i in range(count):
+        a = ext + attr_start + i * attr_size
+        _ns, key, raw, _sz, _res0, dtype, value = struct.unpack_from("<IIIHBBI", data, a)
+        res = resources[key] if key < len(resources) else None
+        label = RES_NAMES.get(res) or strings[key]
+        if raw != 0xFFFFFFFF:
+            attrs[label] = strings[raw]
+        elif dtype == TYPE_STRING:
+            attrs[label] = strings[value]
+        else:
+            attrs[label] = value
+    return attrs
+
+
 def parse_manifest(data):
-    """Attributes of <manifest> as {name: str | int}."""
+    """Attributes of <manifest> as {name: str | int}, plus minSdkVersion from <uses-sdk>."""
     try:
         kind, header = struct.unpack_from("<HH", data, 0)
         if kind != CHUNK_XML:
             raise ApkError("AndroidManifest.xml is not Android binary XML")
-        strings, resources, off = [], [], header
+        strings, resources, off, manifest = [], [], header, None
         while off + 8 <= len(data):
             kind, header, size = struct.unpack_from("<HHI", data, off)
             if size < 8 or off + size > len(data):
@@ -66,42 +85,32 @@ def parse_manifest(data):
                 resources = list(struct.unpack_from("<{}I".format((size - header) // 4), data, off + header))
             elif kind == CHUNK_START_ELEMENT:
                 ext = off + header
-                name, attr_start, attr_size, count = struct.unpack_from("<4xIHHH", data, ext)
-                if strings[name] != "manifest":
-                    raise ApkError("the first element of AndroidManifest.xml is not <manifest>")
-                attrs = {}
-                for i in range(count):
-                    a = ext + attr_start + i * attr_size
-                    _ns, key, raw, _sz, _res0, dtype, value = struct.unpack_from("<IIIHBBI", data, a)
-                    res = resources[key] if key < len(resources) else None
-                    if res == RES_VERSION_CODE:
-                        label = "versionCode"
-                    elif res == RES_VERSION_NAME:
-                        label = "versionName"
-                    else:
-                        label = strings[key]
-                    if raw != 0xFFFFFFFF:
-                        attrs[label] = strings[raw]
-                    elif dtype == TYPE_STRING:
-                        attrs[label] = strings[value]
-                    else:
-                        attrs[label] = value
-                return attrs
+                element = strings[struct.unpack_from("<4xI", data, ext)[0]]
+                if manifest is None:
+                    if element != "manifest":
+                        raise ApkError("the first element of AndroidManifest.xml is not <manifest>")
+                    manifest = _attributes(data, ext, strings, resources)
+                elif element == "uses-sdk":
+                    sdk = _attributes(data, ext, strings, resources).get("minSdkVersion")
+                    if isinstance(sdk, int):
+                        manifest["minSdkVersion"] = sdk
+                    return manifest
             off += size
     except (struct.error, IndexError) as e:
         raise ApkError("damaged AndroidManifest.xml ({})".format(e))
+    if manifest is not None:
+        return manifest
     raise ApkError("AndroidManifest.xml has no <manifest> element")
 
 
-def read_apk(path):
-    """{'package', 'version_code', 'version_name'} of an installable single APK, else ApkError."""
+def read_part(path):
+    """{'package', 'version_code', 'version_name', 'split', 'min_sdk'} of one APK, else ApkError."""
     try:
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
             if "AndroidManifest.xml" not in names:
                 if any(n.lower().endswith(".apk") for n in names):
-                    raise ApkError("this is a bundle of split APKs (.apks/.xapk/.apkm); "
-                                   "AndroiX installs single .apk files only")
+                    raise ApkError("this is a bundle of split APKs, not an APK")
                 raise ApkError("not an APK (no AndroidManifest.xml)")
             if z.getinfo("AndroidManifest.xml").file_size > MAX_MANIFEST:
                 raise ApkError("AndroidManifest.xml is unreasonably large")
@@ -111,8 +120,6 @@ def read_apk(path):
     except OSError as e:
         raise ApkError(str(e))
     attrs = parse_manifest(data)
-    if attrs.get("split"):
-        raise ApkError("this is one part of a split APK set; it cannot be installed on its own")
     package = attrs.get("package")
     if not isinstance(package, str) or not package:
         raise ApkError("the manifest names no package")
@@ -121,4 +128,14 @@ def read_apk(path):
         code = int(code) if code.isdigit() else None
     name = attrs.get("versionName")
     return {"package": package, "version_code": code,
-            "version_name": name if isinstance(name, str) else None}
+            "version_name": name if isinstance(name, str) else None,
+            "split": attrs.get("split") or None, "min_sdk": attrs.get("minSdkVersion")}
+
+
+def read_apk(path):
+    """{'package', 'version_code', 'version_name'} of an installable single APK, else ApkError."""
+    info = read_part(path)
+    if info.pop("split"):
+        raise ApkError("this is one part of a split APK set; it cannot be installed on its own")
+    info.pop("min_sdk")
+    return info

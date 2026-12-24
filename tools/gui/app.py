@@ -29,7 +29,7 @@ def make_application(Adw, Gio, GLib, Gtk):
     """The classes are built here so that the module can be imported without GTK."""
     from tools.actions import desktopctl
     from tools.gui import model
-    from tools.helpers import desktop
+    from tools.helpers import clipcfg, desktop, dropcfg
 
     def button(label, callback, css=None):
         b = Gtk.Button(label=label)
@@ -53,16 +53,23 @@ def make_application(Adw, Gio, GLib, Gtk):
             self.busy = None          # text of the running operation, one at a time
             self.polling = False
             self.setting_switch = False
+            self.gpu_polling = False
+            self.gpu_setting = None
             self.app_rows, self.profile_rows, self.profile_action_rows, self.shown_apps = [], [], [], None
+            self.profile_names = []
+
+            self.usb_group = None
+            self.usb_rows, self.shown_usb = [], None
 
             self.win = Adw.ApplicationWindow(application=app)
             self.win.set_title("AndroiX Manager")
-            self.win.set_default_size(640, 620)
+            self.win.set_default_size(720, 620)
             self.win.set_icon_name("androix")
             self.stack = Adw.ViewStack()
             for name, title, icon, page in (
                     ("status", "Status", "computer-symbolic", self.status_page()),
                     ("apps", "Apps", "view-app-grid-symbolic", self.apps_page()),
+                    ("devices", "Devices", "drive-removable-media-symbolic", self.devices_page()),
                     ("profiles", "Profiles", "system-users-symbolic", self.profiles_page()),
                     ("log", "Log", "text-x-generic-symbolic", self.log_page())):
                 self.stack.add_titled_with_icon(page, name, title, icon)
@@ -93,6 +100,7 @@ def make_application(Adw, Gio, GLib, Gtk):
             self.win.connect("close-request", self.on_close)
             self.update_controls()
             self.poll_status()
+            self.poll_gpu()
             self.refresh_apps()
             self.refresh_profiles()
 
@@ -125,8 +133,102 @@ def make_application(Adw, Gio, GLib, Gtk):
             self.autostart.set_active(desktop.autostart_enabled())
             self.autostart.connect("notify::active", self.on_autostart)
             options.add(self.autostart)
+            self.gpu = Adw.SwitchRow()
+            self.gpu.set_title("GPU acceleration")
+            self.gpu.set_subtitle("Checking…")
+            self.gpu.set_sensitive(False)
+            self.gpu.connect("notify::active", self.on_gpu)
+            options.add(self.gpu)
             page.add(options)
             return page
+
+        def devices_page(self):
+            page = Adw.PreferencesPage()
+            sharing = Adw.PreferencesGroup()
+            sharing.set_title("Sharing with the PC")
+            self.clipboard = Adw.SwitchRow()
+            self.clipboard.set_title("Clipboard sync")
+            self.clipboard.connect("notify::active", self.on_clipboard)
+            sharing.add(self.clipboard)
+            self.drop_choice = Adw.ComboRow()
+            self.drop_choice.set_title("Dropped files")
+            self.drop_choice.set_subtitle("APK files are always installed")
+            self.drop_choice.set_model(Gtk.StringList.new([dropcfg.ACTION_TEXT[a] for a in dropcfg.ACTIONS]))
+            self.drop_choice.connect("notify::selected", self.on_drop_choice)
+            sharing.add(self.drop_choice)
+            page.add(sharing)
+            self.usb_group = Adw.PreferencesGroup()
+            self.usb_group.set_title("USB devices")
+            self.usb_group.set_description("An allowed device can be used by Android apps. "
+                                           "USB drives are not mounted as Android storage.")
+            page.add(self.usb_group)
+            self.show_sharing()
+            return page
+
+        def show_sharing(self):
+            """The saved settings (they can also be changed in a terminal), without counting as clicks."""
+            mode = clipcfg.load()
+            self.setting_switch = True
+            self.clipboard.set_active(mode != "off")
+            self.clipboard.set_subtitle("Text is copied " + clipcfg.MODE_TEXT[mode] if mode != "off" else "Off")
+            self.drop_choice.set_selected(dropcfg.ACTIONS.index(dropcfg.load()))
+            self.setting_switch = False
+
+        def on_clipboard(self, *_):
+            if self.setting_switch or self.clipboard.get_active() == (clipcfg.load() != "off"):
+                return
+            if self.busy:
+                self.toast("Please wait: " + self.busy)
+                self.show_sharing()
+                return
+            self.operate("Changing clipboard sync…", model.clipboard_argv(self.clipboard.get_active()))
+
+        def on_drop_choice(self, *_):
+            if self.setting_switch:
+                return
+            try:
+                dropcfg.save(dropcfg.ACTIONS[self.drop_choice.get_selected()])
+            except (OSError, IndexError) as e:
+                self.toast("Drag and drop: {}".format(e))
+                self.show_sharing()
+
+        def refresh_devices(self):
+            self.show_sharing()
+            self.worker(lambda: model.run(model.usb_list_argv()), self.on_usb)
+
+        def on_usb(self, rc, output):
+            parsed = model.parse_usb(output)
+            if parsed == self.shown_usb and self.usb_rows:      # keeps the scroll position
+                return
+            self.shown_usb = parsed
+            for widget in self.usb_rows:
+                self.usb_group.remove(widget)
+            self.usb_rows = []
+            rows, error = parsed if parsed else ([], model.failure_text(rc, output))
+            if error:
+                self.usb_rows.append(row("USB passthrough problem", error))
+            elif not rows:
+                self.usb_rows.append(row("No USB devices", ""))
+            for entry in rows:
+                r = row(entry["name"], model.usb_subtitle(entry))
+                device, refused = entry["id"], entry.get("refused")
+                if entry["allowed"]:
+                    r.add_suffix(button("Remove", lambda d=device: self.operate(
+                        "Removing the USB device…", model.usb_argv(False, d), "Removed.", root=True)))
+                elif not (refused and "--force" not in refused):
+                    r.add_suffix(button("Allow", lambda d=device, why=refused: self.allow_usb(d, why)))
+                self.usb_rows.append(r)
+            for widget in self.usb_rows:
+                self.usb_group.add(widget)
+
+        def allow_usb(self, device, warning):
+            body = ("Android apps will be able to use this device. If this is the first one, "
+                    "restart AndroiX afterwards.")
+            if warning:
+                body = "Warning: " + warning.replace(" (--force)", "") + ".\n\n" + body
+            self.ask("Allow this USB device?", body, "Allow",
+                     lambda: self.operate("Allowing the USB device…", model.usb_argv(True, device, bool(warning)),
+                                          "Allowed.", root=True), destructive=bool(warning))
 
         def apps_page(self):
             page = Adw.PreferencesPage()
@@ -134,7 +236,7 @@ def make_application(Adw, Gio, GLib, Gtk):
             self.apps_group.set_title("Apps")
             box = Gtk.Box(spacing=8)
             box.append(button("Refresh icons", self.sync_apps))
-            box.append(button("Install APK…", self.choose_apk))
+            box.append(button("Install app…", self.choose_apk))
             self.apps_group.set_header_suffix(box)
             page.add(self.apps_group)
             return page
@@ -142,13 +244,16 @@ def make_application(Adw, Gio, GLib, Gtk):
         def profiles_page(self):
             page = Adw.PreferencesPage()
             self.profiles_group = Adw.PreferencesGroup()
-            self.profiles_group.set_title("Image profiles")
-            self.profiles_group.set_description("Each profile has its own apps and data. "
+            self.profiles_group.set_title("Profiles")
+            self.profiles_group.set_description("Each profile has its own Android OS, apps and data. "
                                                 "Stop AndroiX before switching.")
+            new = button("New profile…", self.new_profile)
+            self.new_button = new
+            self.profiles_group.set_header_suffix(new)
             page.add(self.profiles_group)
             options = Adw.PreferencesGroup()
             self.backup = Adw.SwitchRow()
-            self.backup.set_title("Back up the current profile before switching")
+            self.backup.set_title("Back up before switching or deleting")
             self.backup.set_active(True)
             options.add(self.backup)
             page.add(options)
@@ -178,14 +283,16 @@ def make_application(Adw, Gio, GLib, Gtk):
 
         def tick(self):
             self.poll_status()
-            if self.stack.get_visible_child_name() in ("apps", "log"):
+            self.poll_gpu()
+            if self.stack.get_visible_child_name() in ("apps", "devices", "log"):
                 self.refresh_page()
             return True
 
         def refresh_page(self):
             name = self.stack.get_visible_child_name()
             {"status": self.poll_status, "apps": self.refresh_apps,
-             "profiles": self.refresh_profiles, "log": self.refresh_log}.get(name, lambda: None)()
+             "devices": self.refresh_devices, "profiles": self.refresh_profiles,
+             "log": self.refresh_log}.get(name, lambda: None)()
 
         def poll_status(self):
             if self.polling:
@@ -206,6 +313,45 @@ def make_application(Adw, Gio, GLib, Gtk):
                 self.buttons[name].set_sensitive(can)
             for widget, needs_stopped in self.profile_rows:
                 widget.set_sensitive(not self.busy and (self.state == "stopped" or not needs_stopped))
+            self.new_button.set_sensitive(not self.busy)
+
+        def poll_gpu(self):
+            if self.gpu_polling:
+                return
+            self.gpu_polling = True
+            self.worker(lambda: model.run(model.gpu_status_argv()), self.on_gpu_status)
+
+        def on_gpu_status(self, rc, output):
+            self.gpu_polling = False
+            info = model.parse_gpu(output)
+            if info is None:
+                self.gpu.set_subtitle("Status unavailable")
+                self.gpu.set_sensitive(False)
+                return
+            self.gpu_setting = info["setting"] == "on"
+            self.show_gpu_setting()
+            self.gpu.set_subtitle(info["verdict"] + ("\n" + info["reason"] if info.get("reason") else "")
+                                  + ("\n" + info["hint"] if info.get("hint") else ""))
+            self.gpu.set_sensitive(not self.busy)
+
+        def show_gpu_setting(self):
+            """Puts the switch where the saved setting is, without that counting as a click."""
+            self.setting_switch = True
+            self.gpu.set_active(bool(self.gpu_setting))
+            self.setting_switch = False
+
+        def on_gpu(self, *_):
+            if self.setting_switch or self.gpu_setting is None:
+                return
+            wanted = self.gpu.get_active()
+            if wanted == self.gpu_setting:
+                return
+            if self.busy:
+                self.toast("Please wait: " + self.busy)
+                self.show_gpu_setting()
+                return
+            self.operate("Turning GPU acceleration {}…".format("on" if wanted else "off"),
+                         model.gpu_set_argv(wanted), "Saved. Restart AndroiX to apply it.", root=True)
 
         def refresh_apps(self):
             apps = model.apps(desktopctl.apps_dir())
@@ -242,27 +388,186 @@ def make_application(Adw, Gio, GLib, Gtk):
                 self.profiles_group.remove(widget)
             self.profile_rows, self.profile_action_rows = [], []
             rows = model.parse_profiles(output)
+            self.profile_names = [p["name"] for p in rows]
             if not rows:
                 r = row("No profiles", model.failure_text(rc, output) if rc else "Run “androix init” first.")
                 self.profiles_group.add(r)
                 self.profile_action_rows.append(r)
             for p in rows:
-                name = p["name"]
-                subtitle = ("Not added" if p.get("missing") else
-                            "In use" if p["active"] else
-                            "Ready" if p.get("images_present") else "Images missing")
-                r = row(name, subtitle)
-                if p.get("missing"):
-                    b = button("Download", lambda n=name: self.change_profile("add", n))
-                    self.profile_rows.append((b, False))
+                name, installed = p["name"], p.get("images_present", True)
+                state = "In use" if p["active"] else "Ready"
+                if not installed:
+                    state = "Android OS not installed" + (" (in use)" if p["active"] else "")
+                r = row(name, "{} · {}".format(model.TYPE_TEXT.get(p.get("type"), "?"), state))
+                if not installed:
+                    b = button("Install", lambda p=p: self.reinstall(p))
+                    self.profile_rows.append((b, p["active"]))
                     r.add_suffix(b)
                 elif not p["active"]:
                     b = button("Switch", lambda n=name: self.change_profile("switch", n))
                     self.profile_rows.append((b, True))
                     r.add_suffix(b)
+                r.add_suffix(self.profile_menu(p))
                 self.profiles_group.add(r)
                 self.profile_action_rows.append(r)
             self.update_controls()
+
+        def profile_menu(self, p):
+            name, active = p["name"], p["active"]
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            popover = Gtk.Popover()
+            popover.set_child(box)
+
+            def item(label, callback, enabled=True, needs_stopped=False):
+                b = button(label, lambda: (popover.popdown(), callback()), "flat")
+                b.set_sensitive(enabled)
+                if enabled:
+                    self.profile_rows.append((b, needs_stopped))
+                box.append(b)
+
+            item("Android OS information", lambda: self.show_info(name))
+            item("Rename…", lambda: self.rename_profile(name))
+            item("Delete Android OS…", lambda: self.delete_profile("os-remove", name, active),
+                 p.get("images_present", True), active)
+            item("Delete profile…" if not active else "Delete profile (switch away first)",
+                 lambda: self.delete_profile("remove", name, False), not active)
+            menu = Gtk.MenuButton()
+            menu.set_icon_name("view-more-symbolic")
+            menu.set_valign(Gtk.Align.CENTER)
+            menu.set_popover(popover)
+            return menu
+
+        def show_info(self, name):
+            def done(rc, output):
+                text = model.info_text(output) or model.failure_text(rc, output)
+                dialog = Adw.AlertDialog.new("Android OS of " + name, text)
+                dialog.add_response("cancel", "Close")
+                dialog.present(self.win)
+            self.worker(lambda: model.run(model.profile_info_argv(name)), done)
+
+        def form(self, heading, body, action, child, callback, destructive=False):
+            """A dialog with input widgets; its action button starts disabled."""
+            dialog = Adw.AlertDialog.new(heading, body)
+            dialog.set_extra_child(child)
+            dialog.add_response("cancel", "Cancel")
+            dialog.add_response("ok", action)
+            dialog.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE if destructive
+                                           else Adw.ResponseAppearance.SUGGESTED)
+            dialog.set_response_enabled("ok", False)
+            dialog.connect("response", lambda _d, answer: answer == "ok" and callback())
+            dialog.present(self.win)
+            return dialog
+
+        def rows_box(self, *rows):
+            box = Gtk.ListBox()
+            box.set_selection_mode(Gtk.SelectionMode.NONE)
+            box.add_css_class("boxed-list")
+            for r in rows:
+                box.append(r)
+            return box
+
+        def entry_row(self, title):
+            entry = Adw.EntryRow()
+            entry.set_title(title)
+            return entry
+
+        def new_profile(self, existing=None):
+            """A new profile, or (with `existing`) new images for a custom one."""
+            name = self.entry_row("Name (a-z, 0-9, - _)")
+            kind = Adw.ComboRow()
+            kind.set_title("Type")
+            kind.set_model(Gtk.StringList.new([model.TYPE_TEXT[t] for t in model.PROFILE_TYPES]))
+            kind.set_selected(0)
+            folder = row("Image folder", "Not chosen")
+            system, vendor = self.entry_row("or System channel URL"), self.entry_row("and Vendor channel URL")
+            chosen = {"path": ""}
+            if existing:
+                name.set_text(existing)
+                name.set_sensitive(False)
+                kind.set_selected(model.PROFILE_TYPES.index("custom"))
+                kind.set_sensitive(False)
+
+            def values():
+                return (name.get_text().strip(), model.PROFILE_TYPES[kind.get_selected()], chosen["path"],
+                        system.get_text().strip(), vendor.get_text().strip())
+
+            def check(*_):
+                n, t, images, s, v = values()
+                for widget in (folder, system, vendor):
+                    widget.set_visible(t == "custom")
+                taken = [] if existing else self.profile_names
+                dialog.set_response_enabled("ok", model.profile_form_ready(n, taken, t, images, s, v))
+
+            def pick():
+                chooser = Gtk.FileDialog()
+                chooser.set_title("Folder with system.img and vendor.img")
+
+                def picked(source, result):
+                    try:
+                        chosen["path"] = source.select_folder_finish(result).get_path() or ""
+                    except GLib.Error:
+                        return                      # cancelled
+                    folder.set_subtitle(chosen["path"] or "Only local folders work")
+                    check()
+                chooser.select_folder(self.win, None, picked)
+
+            def create():
+                n, t, images, s, v = values()
+                self.operate("Creating {}…".format(n),
+                             model.profile_create_argv(n, t, images, s, v, force=bool(existing)), "Profile ready.", root=True)
+
+            folder.add_suffix(button("Choose…", pick))
+            dialog = self.form("Reinstall " + existing if existing else "New profile",
+                               "Vanilla, GAPPS and FOSS images are downloaded.", "Install" if existing else "Create",
+                               self.rows_box(name, kind, folder, system, vendor), create)
+            for widget in (name, system, vendor):
+                widget.connect("changed", check)
+            kind.connect("notify::selected", check)
+            check()
+
+        def reinstall(self, p):
+            if p.get("type") == "custom":
+                if p.get("system_type") == "unknown":      # imported from a folder
+                    self.new_profile(p["name"])
+                else:
+                    self.toast("Reinstall this one in a terminal: sudo androix profile add " + p["name"])
+                return
+            name = p["name"]
+            argv = model.profile_create_argv(name, p["type"], force=True)
+            self.ask("Install Android for {}?".format(name), "A large image will be downloaded.", "Install",
+                     lambda: self.operate("Downloading {}…".format(name), argv, "Done.", root=True),
+                     destructive=False)
+
+        def rename_profile(self, name):
+            entry = self.entry_row("New name (a-z, 0-9, - _)")
+            dialog = self.form(
+                "Rename " + name, "Apps and data are not moved or changed.", "Rename", self.rows_box(entry),
+                lambda: self.operate("Renaming…", model.profile_rename_argv(name, entry.get_text().strip()),
+                                     "Renamed.", root=True))
+            entry.connect("changed", lambda *_: dialog.set_response_enabled(
+                "ok", model.profile_form_ready(entry.get_text().strip(), self.profile_names, "vanilla")))
+
+        def delete_profile(self, action, name, active):
+            backup = self.backup.get_active()
+            body = ("All apps, accounts and files of this profile will be deleted." if action == "remove" else
+                    "The system images and system changes will be deleted. App data is kept.")
+            if active:
+                body += " This is the profile IN USE: AndroiX cannot start until you reinstall or switch."
+            body += (" A backup is made first." if backup else " No backup will be made.")
+            body += "\n\nType “{}” to confirm.".format(name)
+            entry = self.entry_row("Profile name")
+            dialog = self.form(
+                ("Delete profile {}?" if action == "remove" else "Delete Android OS of {}?").format(name),
+                body, "Delete", self.rows_box(entry),
+                lambda: self.operate("Deleting…", model.profile_argv(action, name, backup, active),
+                                     "Deleted.", root=True), destructive=True)
+            entry.connect("changed", lambda *_: dialog.set_response_enabled("ok", entry.get_text() == name))
+
+        def change_profile(self, action, name):
+            backup = self.backup.get_active()
+            self.ask("Switch to {}?".format(name), "Your current apps stay with the current profile.", "Switch",
+                     lambda: self.operate("Switching to {}…".format(name), model.profile_argv(action, name, backup),
+                                          "Done.", root=True), destructive=False)
 
         def refresh_log(self):
             path = model.log_sources()[self.log_choice.get_selected()][1]
@@ -301,8 +606,10 @@ def make_application(Adw, Gio, GLib, Gtk):
                     if not self.win.is_active():
                         self.app.notify_user(text)
                 self.poll_status()
+                self.poll_gpu()             # also puts the switch back if the password was cancelled
                 self.refresh_apps()
                 self.refresh_profiles()
+                self.refresh_devices()      # also puts switches back after a failure
             self.worker(lambda: model.run(argv, progress), done)
 
         def lifecycle(self, action, title):
@@ -315,10 +622,11 @@ def make_application(Adw, Gio, GLib, Gtk):
 
         def choose_apk(self):
             chooser = Gtk.FileDialog()
-            chooser.set_title("Install APK")
+            chooser.set_title("Install app")
             apk = Gtk.FileFilter()
-            apk.set_name("Android packages (*.apk)")
-            apk.add_suffix("apk")
+            apk.set_name("Android apps (.apk, .apks, .xapk, .apkm)")
+            for suffix in ("apk", "apks", "xapk", "apkm"):
+                apk.add_suffix(suffix)
             chooser.set_default_filter(apk)
 
             def chosen(dialog, result):
@@ -346,16 +654,6 @@ def make_application(Adw, Gio, GLib, Gtk):
             self.ask("Uninstall {}?".format(name), "The app and its data will be deleted.", "Uninstall",
                      lambda: self.operate("Uninstalling {}…".format(name), model.cli("app", "remove", package),
                                           "{} uninstalled.".format(name)))
-
-        def change_profile(self, action, name):
-            backup = action == "switch" and self.backup.get_active()
-            body = ("A large image will be downloaded." if action == "add" else
-                    "Your current apps stay with the current profile.")
-            title = "Downloading {}…" if action == "add" else "Switching to {}…"
-            self.ask(("Download {}?" if action == "add" else "Switch to {}?").format(name), body,
-                     "Download" if action == "add" else "Switch",
-                     lambda: self.operate(title.format(name), model.profile_argv(action, name, backup),
-                                          "Done.", root=True), destructive=False)
 
         def on_autostart(self, *_):
             if self.setting_switch:

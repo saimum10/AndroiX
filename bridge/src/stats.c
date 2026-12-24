@@ -148,6 +148,12 @@ int stats_write_json(const struct stats *s, const struct x11 *x, const struct op
 	fprintf(f, "  \"dpi\": %.1f,\n  \"dpi_source\": \"%s\",\n  \"output_scale\": %d,\n  \"refresh_hz\": %.2f,\n",
 	        x->dpi, x->dpi_source ? x->dpi_source : "?", o->scale, o->refresh > 0 ? o->refresh : 0.0);
 	fprintf(f, "  \"clients\": %u,\n  \"toplevels\": %d,\n", s->clients, s->toplevels);
+	fprintf(f, "  \"gpu\": {\"dmabuf\": %s, \"node\": \"%s\", \"dmabuf_frames\": %llu, \"shm_frames\": %llu, "
+	           "\"import_failed\": %llu, \"read_ms_avg\": %.3f},\n",
+	        s->gpu_node ? "true" : "false", s->gpu_node ? s->gpu_node : "",
+	        (unsigned long long)s->dmabuf_frames, (unsigned long long)s->shm_frames,
+	        (unsigned long long)s->dmabuf_failed,
+	        s->dmabuf_reads ? ms(s->dmabuf_read_ns_total) / (double)s->dmabuf_reads : 0.0);
 	fprintf(f, "  \"bound_globals\": {");
 	for (i = 0; i < s->nbinds; i++)
 		fprintf(f, "%s\"%s\": {\"version\": %u, \"binds\": %u}", i ? ", " : "", s->binds[i].name,

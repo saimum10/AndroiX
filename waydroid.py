@@ -10,7 +10,7 @@ _pylibs = os.path.join(os.path.dirname(os.path.realpath(__file__)), "pylibs")
 if os.path.isdir(_pylibs):
     sys.path.append(_pylibs)
 
-import tools
+import tools  # noqa: E402
 
 if __name__ == "__main__":
     os.umask(0o0022)

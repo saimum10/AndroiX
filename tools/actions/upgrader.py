@@ -48,7 +48,9 @@ def upgrade(args):
     migration(args)
     helpers.drivers.loadBinderNodes(args)
     if not args.offline:
-        if args.images_path not in tools.config.defaults["preinstalled_images_paths"]:
+        if args.system_ota == "None" and args.images_path not in tools.config.defaults["preinstalled_images_paths"]:
+            logging.info("Custom images have no update channel; keeping them.")
+        elif args.images_path not in tools.config.defaults["preinstalled_images_paths"]:
             helpers.images.get(args)
         else:
             logging.info("Upgrade refused because Waydroid was configured to load pre-installed image from {}.".format(args.images_path))

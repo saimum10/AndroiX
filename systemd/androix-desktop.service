@@ -1,10 +1,13 @@
 [Unit]
 Description=AndroiX session with an X11 window (full desktop mode)
-Documentation=file:///usr/share/doc/androix/PHASE4_REPORT.md
+Documentation=file:///usr/share/doc/androix/ANDROIX.md
 # Use this OR androix-session.service (headless), never both: they share one D-Bus name
 Conflicts=androix-session.service
 Requires=androix-bridge.service
-After=androix-bridge.service dbus.socket
+# Without this ordering systemd adds "target After=this unit", which makes a cycle through the bridge
+# (the bridge is After=graphical-session.target) and the bridge job is dropped at login.
+After=androix-bridge.service dbus.socket graphical-session.target
+PartOf=graphical-session.target
 
 [Service]
 Type=simple

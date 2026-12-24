@@ -1,0 +1,41 @@
+#!/bin/sh
+# Purge removes the Android images and engine state. Home directories (Android user data,
+# AndroiX-backups) are never touched.
+set -e
+
+WORK=/var/lib/waydroid
+
+keep() {
+	echo "androix: keeping $WORK: $1" >&2
+}
+
+purge_work() {
+	[ -d "$WORK" ] || return 0
+	# Waydroid uses the same directory
+	case "$(dpkg-query -W -f='${db:Status-Status}' waydroid 2>/dev/null || true)" in
+		""|not-installed) ;;
+		*) keep "the waydroid package still uses it"; return 0 ;;
+	esac
+	if [ -e /usr/bin/waydroid ]; then
+		keep "another Waydroid installation was found"
+		return 0
+	fi
+	# WORK/data is a bind mount of a user's Android data while a session runs
+	if [ ! -r /proc/self/mountinfo ] || awk -v w="$WORK" \
+		'$5 == w || index($5, w "/") == 1 { found = 1 } END { exit !found }' /proc/self/mountinfo; then
+		keep "something is still mounted below it (reboot, then delete it by hand)"
+		return 0
+	fi
+	# "data" is only an empty mount point: never delete it recursively
+	find "$WORK" -mindepth 1 -maxdepth 1 ! -name data -exec rm -rf --one-file-system {} +
+	if [ -d "$WORK/data" ]; then
+		rmdir "$WORK/data" 2>/dev/null || keep "$WORK/data is not empty"
+	fi
+	rmdir "$WORK" 2>/dev/null || true
+}
+
+if [ "$1" = purge ]; then
+	purge_work
+fi
+
+#DEBHELPER#

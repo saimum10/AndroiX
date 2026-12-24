@@ -2,6 +2,6 @@
 Type=Application
 Name=Install in AndroiX
 NoDisplay=true
-MimeType=application/vnd.android.package-archive
+MimeType=application/vnd.android.package-archive;application/x-androix-apks;application/x-androix-xapk;application/x-androix-apkm;
 Exec=androix app open %F
 Icon=androix

@@ -97,6 +97,12 @@ def start(args, unlocked_cb=None, background=True):
                           "Android without a display.")
             sys.exit(1)
 
+        # AndroiX: tell the container whether this display can show GPU buffers. Only the AndroiX
+        # bridge is asked; any other Wayland compositor supports linux-dmabuf itself.
+        from tools.actions import display
+        if os.path.basename(wayland_socket_path) == display.SOCKET_NAME:
+            session["gpu_display"] = "dmabuf" if display.bridge_shows_gpu_buffers(args) else "none"
+
     waydroid_data = session["waydroid_data"]
     if not os.path.isdir(waydroid_data):
         os.makedirs(waydroid_data)

@@ -91,8 +91,28 @@ def arguments_input(subparser):
 
 def arguments_clipboard(subparser):
     ret = subparser.add_parser("clipboard", help="copy and paste between Android and the PC")
-    ret.add_argument("clip_mode", nargs="?", choices=["status", "both", "to-android", "to-host", "off"],
-                     default="status", metavar="both|to-android|to-host|off")
+    ret.add_argument("clip_mode", nargs="?", choices=["status", "on", "both", "to-android", "to-host", "off"],
+                     default="status", metavar="on|off|both|to-android|to-host")
+    return ret
+
+
+def arguments_drop(subparser):
+    ret = subparser.add_parser("drop", help="send files to Android (what drag and drop on the window does)")
+    ret.add_argument("FILES", nargs="*", help="APKs are installed, other files are copied to Download/AndroiX")
+    how = ret.add_mutually_exclusive_group()
+    for name in ("open", "share", "save"):
+        how.add_argument("--" + name, dest="drop_action", action="store_const", const=name)
+    ret.add_argument("--default", dest="drop_default", choices=["open", "share", "save"],
+                     help="what a dropped file does from now on")
+    return ret
+
+
+def arguments_usb(subparser):
+    ret = subparser.add_parser("usb", help="USB passthrough: list devices, allow or deny them")
+    ret.add_argument("usb_action", nargs="?", choices=["list", "allow", "deny"], default="list", metavar="ACTION")
+    ret.add_argument("device", nargs="?", metavar="ID", help="vendor:product[:serial]")
+    ret.add_argument("--force", action="store_true", help="allow an input or wireless device")
+    ret.add_argument("--json", action="store_true", help="`list`: machine-readable output")
     return ret
 
 
@@ -123,6 +143,9 @@ def arguments_display(subparser):
     t.add_argument("--size", metavar="WxH", help="window size")
     t.add_argument("--present", choices=["auto", "shm-fd", "put-image"], default="auto")
     t.add_argument("--uncapped", action="store_true", help="draw as fast as possible (throughput test)")
+    gp = sub.add_parser("gpu", help="GPU acceleration on/off (root) and whether it is really in use")
+    gp.add_argument("mode", choices=["on", "off", "status"])
+    gp.add_argument("--json", action="store_true", help="machine-readable output")
     sw = sub.add_parser("software-render",
                         help="force Android's software renderer (root): the plain wl_shm path, no GPU node")
     sw.add_argument("mode", choices=["on", "off", "status"])
@@ -203,16 +226,16 @@ def arguments_app(subparser):
     ret = subparser.add_parser("app", help="applications controller")
     sub = ret.add_subparsers(title="subaction", dest="subaction")
     install = sub.add_parser(
-        "install", help="push a single package to the container and install it")
-    install.add_argument('PACKAGE', help="path to apk file")
+        "install", help="install an app: .apk, .apks, .xapk or .apkm")
+    install.add_argument('PACKAGE', help="path to the .apk/.apks/.xapk/.apkm file")
     update = sub.add_parser("update", help="install a newer APK over an installed app (keeps its data)")
-    update.add_argument('PACKAGE', help="path to apk file")
+    update.add_argument('PACKAGE', help="path to the .apk/.apks/.xapk/.apkm file")
     clear = sub.add_parser("clear", help="delete all data of an app")
     clear.add_argument('PACKAGE', help="package name")
     clear.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
     info = sub.add_parser("info", help="details of an installed app, or of an .apk file")
     info.add_argument('PACKAGE', help="package name or path to apk file")
-    opened = sub.add_parser("open", help="install .apk files and notify (used by the file manager)")
+    opened = sub.add_parser("open", help="install app files and notify (used by the file manager)")
     opened.add_argument('FILES', nargs="+", help="apk files")
     sub.add_parser("set-default-handler", help="make AndroiX the default program for .apk files")
     remove = sub.add_parser(
@@ -245,36 +268,52 @@ def arguments_launcher(subparser):
     return ret
 
 def arguments_profile(subparser):
-    ret = subparser.add_parser("profile", help="Vanilla / Google Services image profiles, each with its own apps "
-                               "and data")
+    ret = subparser.add_parser("profile", help="Android OS profiles (vanilla, gapps, foss, custom), each with its "
+                               "own apps and data")
     sub = ret.add_subparsers(title="subaction", dest="subaction")
     listing = sub.add_parser("list", help="profiles and which one is active (default)")
     listing.add_argument("--json", action="store_true", help="machine-readable output")
     add = sub.add_parser("add", help="download, verify and set up another profile (root)")
-    add.add_argument("name", choices=["vanilla", "gapps"])
+    add.add_argument("name", help="a new name, or an existing profile to reinstall")
+    add.add_argument("--type", choices=["vanilla", "gapps", "foss", "custom"],
+                     help="needed unless the name is vanilla, gapps or foss")
+    add.add_argument("--images", metavar="DIR", help="custom: folder with system.img and vendor.img")
     add.add_argument("-c", "--system_channel", help="custom system OTA channel URL")
     add.add_argument("-v", "--vendor_channel", help="custom vendor OTA channel URL")
     add.add_argument("-r", "--rom_type", help="rom type (default: lineage)")
     add.add_argument("--force", action="store_true", help="download the images of an inactive profile again")
     switch = sub.add_parser("switch", help="make another profile the active one (root, AndroiX stopped)")
-    switch.add_argument("name", choices=["vanilla", "gapps", "foss", "custom"])
+    switch.add_argument("name")
     switch.add_argument("--backup", action="store_true", help="back up the profile being left first")
     switch.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
     verify = sub.add_parser("verify", help="compare a profile's images with the recorded checksums")
-    verify.add_argument("name", nargs="?", choices=["vanilla", "gapps", "foss", "custom"])
+    verify.add_argument("name", nargs="?")
     verify.add_argument("--record", action="store_true", help="record the current images as the reference (root)")
     backup = sub.add_parser("backup", help="save a profile's app data and system changes (root)")
-    backup.add_argument("name", nargs="?", choices=["vanilla", "gapps", "foss", "custom"])
+    backup.add_argument("name", nargs="?")
     backup.add_argument("--to", metavar="DIR", help="where to put it (default: ~/AndroiX-backups)")
     restore = sub.add_parser("restore", help="restore a backup; current data is kept aside (root)")
     restore.add_argument("backup_dir", metavar="BACKUP_DIR")
     restore.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
     remove = sub.add_parser("remove", help="delete an inactive profile (root)")
-    remove.add_argument("name", choices=["vanilla", "gapps", "foss", "custom"])
+    remove.add_argument("name")
     remove.add_argument("--keep-data", action="store_true", dest="keep_data", help="keep the app data")
     remove.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    restore.add_argument("--into", metavar="NAME", help="restore into this profile instead")
+    rename = sub.add_parser("rename", help="give a profile another name (root)")
+    rename.add_argument("name")
+    rename.add_argument("new_name")
+    info = sub.add_parser("info", help="the installed Android OS of a profile")
+    info.add_argument("name", nargs="?")
+    info.add_argument("--json", action="store_true", help="machine-readable output")
+    os_remove = sub.add_parser("os-remove", help="delete a profile's Android OS, keep its app data (root)")
+    os_remove.add_argument("name")
+    os_remove.add_argument("--active", action="store_true", help="allow deleting the OS of the active profile")
+    os_remove.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    for command in (remove, os_remove):
+        command.add_argument("--backup", action="store_true", help="back up app data and system changes first")
     sub.add_parser("certify", help="Google Services: show the ID to register for Play Protect certification")
-    for command in (add, switch, backup, restore, remove):
+    for command in (add, switch, backup, restore, remove, os_remove):
         command.add_argument("--user", help="whose app data (default: the user who ran sudo)")
     return ret
 
@@ -383,6 +422,8 @@ def arguments():
     arguments_windows(sub)
     arguments_input(sub)
     arguments_clipboard(sub)
+    arguments_drop(sub)
+    arguments_usb(sub)
     arguments_audio(sub)
     arguments_display(sub)
     arguments_fullUI(sub)

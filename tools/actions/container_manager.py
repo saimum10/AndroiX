@@ -98,6 +98,17 @@ class DbusContainerManager(dbus.service.Object):
         self._require_owner(sender, conn)
         return self._android_reply(lambda: helpers.pm.package_op(self.args, str(op), str(arg)))
 
+    # AndroiX (Phase 4): a file dropped on the window. The user opened it; root only reads the descriptor.
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='hss', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def ImportFile(self, data, name, action, sender, conn):
+        fd = data.take()
+        try:
+            self._require_owner(sender, conn)
+            return self._android_reply(lambda: helpers.pm.import_fd(self.args, fd, str(name), str(action)))
+        finally:
+            os.close(fd)
+
     @helpers.logging.log_exceptions
     @dbus.service.method("id.waydro.ContainerManager", in_signature='h', out_signature='s', sender_keyword="sender", connection_keyword="conn")
     def InstallPackage(self, apk, sender, conn):
@@ -105,6 +116,45 @@ class DbusContainerManager(dbus.service.Object):
         try:
             self._require_owner(sender, conn)
             return self._android_reply(lambda: helpers.pm.install_fd(self.args, fd))
+        finally:
+            os.close(fd)
+
+    # AndroiX: split APKs
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='x', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def InstallBegin(self, total, sender, conn):
+        self._require_owner(sender, conn)
+        return self._android_reply(lambda: helpers.pm.install_begin(self.args, int(total)))
+
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='his', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def InstallWrite(self, apk, session, name, sender, conn):
+        fd = apk.take()
+        try:
+            self._require_owner(sender, conn)
+            return self._android_reply(lambda: helpers.pm.install_write(self.args, int(session), str(name), fd))
+        finally:
+            os.close(fd)
+
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='i', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def InstallCommit(self, session, sender, conn):
+        self._require_owner(sender, conn)
+        return self._android_reply(lambda: helpers.pm.install_commit(self.args, int(session)))
+
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='i', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def InstallAbandon(self, session, sender, conn):
+        self._require_owner(sender, conn)
+        return self._android_reply(lambda: helpers.pm.install_abandon(self.args, int(session)))
+
+    @helpers.logging.log_exceptions
+    @dbus.service.method("id.waydro.ContainerManager", in_signature='hss', out_signature='s', sender_keyword="sender", connection_keyword="conn")
+    def ImportObb(self, data, package, name, sender, conn):
+        fd = data.take()
+        try:
+            self._require_owner(sender, conn)
+            return self._android_reply(lambda: helpers.pm.import_obb(self.args, fd, str(package), str(name)))
         finally:
             os.close(fd)
 
@@ -246,6 +296,8 @@ def do_start(args, session):
     # Set permissions
     set_permissions(args)
 
+    services.usb_manager.prepare(args)          # AndroiX Phase 4
+
     # Create session-specific LXC config file
     helpers.lxc.generate_session_lxc_config(args, session)
     # Backwards compatibility
@@ -262,6 +314,7 @@ def do_start(args, session):
 
     helpers.lxc.start(args)
     services.hardware_manager.start(args)
+    services.usb_manager.start(args)            # AndroiX Phase 4
 
     args.session = session
 
@@ -272,6 +325,7 @@ def stop(args, quit_session=True):
     logging.info("Stopping container")
 
     try:
+        services.usb_manager.stop(args)
         services.hardware_manager.stop(args)
         status = helpers.lxc.status(args)
         if status != "STOPPED":

@@ -1,13 +1,13 @@
-<img align="left" src="icon.png" width="64">
+<img align="left" src="data/AppIcon.png" width="64">
 
-# Androix based on waydroid
+# Waydroid
 
-Androix uses a container-based approach to boot a full Android system on a
+Waydroid uses a container-based approach to boot a full Android system on a
 regular GNU/Linux system.
 
 ## Overview
 
-Androix uses Linux namespaces (user, pid, uts, net, mount, ipc) to run a
+Waydroid uses Linux namespaces (user, pid, uts, net, mount, ipc) to run a
 full Android system in a container and provide Android applications on
 any GNU/Linux-based platform.
 

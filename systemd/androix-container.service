@@ -1,5 +1,6 @@
 [Unit]
 Description=AndroiX Container
+Documentation=file:///usr/share/doc/androix/ANDROIX.md
 After=dbus.service
 
 [Service]

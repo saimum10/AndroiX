@@ -6,6 +6,7 @@
  */
 #define _GNU_SOURCE
 #include "bridge.h"
+#include "xdnd.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -395,6 +396,7 @@ int x11_open(struct x11 *x, const struct options *o)
 	x->max_request_bytes = xcb_get_maximum_request_length(x->conn) * 4u;
 
 	intern_all(x);
+	xdnd_init(x);
 
 	ext = xcb_get_extension_data(x->conn, &xcb_shm_id);
 	x->has_shm = ext && ext->present;
@@ -548,6 +550,7 @@ struct xwin *x11_window_create(struct x11 *x, const struct xwin_props *p)
 	                  vals);
 	create_back(w, w->width, w->height);
 	set_wm_properties(w, p->fullscreen);
+	xdnd_advertise(x, w->win);
 	w->fullscreen = p->fullscreen;
 	if (p->transient_for)
 		x11_window_set_transient(w, p->transient_for);
@@ -660,6 +663,50 @@ void x11_window_hide(struct xwin *w)
 		               XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&ev);
 	}
 	xcb_flush(x->conn);
+}
+
+void x11_window_resize(struct xwin *w, int width, int height)
+{
+	uint32_t v[2] = { (uint32_t)width, (uint32_t)height };
+
+	xcb_configure_window(w->x->conn, w->win, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, v);
+}
+
+/* Static gravity: the coordinates are the client area's, so a window manager's title bar does not
+ * make the window creep with every move. */
+void x11_window_move_by(struct xwin *w, int dx, int dy)
+{
+	struct x11 *x = w->x;
+	xcb_translate_coordinates_reply_t *r;
+	xcb_intern_atom_reply_t *a;
+	xcb_client_message_event_t e;
+
+	if (!dx && !dy)
+		return;
+	r = xcb_translate_coordinates_reply(x->conn, xcb_translate_coordinates(x->conn, w->win, x->screen->root, 0, 0),
+	                                    NULL);
+	a = xcb_intern_atom_reply(x->conn, xcb_intern_atom(x->conn, 0, 22, "_NET_MOVERESIZE_WINDOW"), NULL);
+	if (r && a) {
+		if (x->wm_name[0]) {
+			memset(&e, 0, sizeof(e));
+			e.response_type = XCB_CLIENT_MESSAGE;
+			e.format = 32;
+			e.window = w->win;
+			e.type = a->atom;
+			e.data.data32[0] = 10u | (1u << 8) | (1u << 9) | (1u << 12);
+			e.data.data32[1] = (uint32_t)(r->dst_x + dx);
+			e.data.data32[2] = (uint32_t)(r->dst_y + dy);
+			xcb_send_event(x->conn, 0, x->screen->root,
+			               XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+			               (const char *)&e);
+		} else {
+			uint32_t v[2] = { (uint32_t)(r->dst_x + dx), (uint32_t)(r->dst_y + dy) };
+
+			xcb_configure_window(x->conn, w->win, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, v);
+		}
+	}
+	free(r);
+	free(a);
 }
 
 void x11_window_raise(struct xwin *w)
@@ -824,7 +871,7 @@ int x11_dispatch(struct x11 *x, const struct x11_handler *h)
 	while ((ev = xcb_poll_for_event(x->conn)) != NULL) {
 		uint8_t type = ev->response_type & 0x7f;
 
-		if (h->event && h->event(h->data, ev)) {
+		if (xdnd_event(x, ev) || (h->event && h->event(h->data, ev))) {
 			free(ev);
 			continue;
 		}

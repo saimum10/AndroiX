@@ -44,6 +44,9 @@ install: install_icons
 	install -d $(INSTALL_APPS_DIR)
 	install -d $(INSTALL_APPS_DIRECTORY_DIR) $(INSTALL_APPS_MENU_DIR)
 	cp -a data tools waydroid.py $(INSTALL_WAYDROID_DIR)
+	find $(INSTALL_WAYDROID_DIR) -name __pycache__ -type d -prune -exec rm -rf {} +
+	# executable bits get lost when the sources are uploaded through a web page or a zip
+	chmod 755 $(INSTALL_WAYDROID_DIR)/waydroid.py $(INSTALL_WAYDROID_DIR)/data/scripts/*.sh
 	ln -sf \
 		$$(realpath --relative-to=$(INSTALL_BIN_DIR) $(INSTALL_WAYDROID_DIR)/waydroid.py) \
 		$(INSTALL_BIN_DIR)/androix
@@ -52,6 +55,12 @@ install: install_icons
 	mv $(INSTALL_WAYDROID_DIR)/data/*.desktop $(INSTALL_APPS_DIR)
 	mv $(INSTALL_WAYDROID_DIR)/data/*.menu $(INSTALL_APPS_MENU_DIR)
 	mv $(INSTALL_WAYDROID_DIR)/data/*.directory $(INSTALL_APPS_DIRECTORY_DIR)
+	# .apks / .xapk / .apkm file types
+	install -d $(DESTDIR)$(PREFIX)/share/mime/packages
+	mv $(INSTALL_WAYDROID_DIR)/data/androix-mime.xml $(DESTDIR)$(PREFIX)/share/mime/packages/
+	@if [ -z "$(DESTDIR)" ] && command -v update-mime-database >/dev/null 2>&1; then \
+		update-mime-database $(PREFIX)/share/mime || true; \
+	fi
 	# AppStream metainfo still carries Waydroid branding; not shipped until AndroiX has its own (Phase 11).
 	rm -f $(INSTALL_WAYDROID_DIR)/data/*.metainfo.xml
 	cp dbus/id.waydro.Container.conf $(INSTALL_DBUS_DIR)/system.d/

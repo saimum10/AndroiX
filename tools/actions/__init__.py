@@ -13,6 +13,8 @@ from tools.actions import display
 from tools.actions import windows
 from tools.actions import inputctl
 from tools.actions import clipctl
+from tools.actions import dropctl
+from tools.actions import usbctl
 from tools.actions import audioctl
 from tools.actions import appctl
 from tools.actions import profilectl

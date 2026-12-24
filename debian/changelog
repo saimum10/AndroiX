@@ -1,3 +1,47 @@
+androix (0.15.0) trixie; urgency=medium
+
+  * Install split APK packages (.apks, .xapk, .apkm), with OBB game data and progress.
+
+ -- Sohan <sohan@localhost>  Sun, 27 Dec 2026 12:00:00 +0600
+
+androix (0.14.0) trixie; urgency=medium
+
+  * Profiles: any name, types vanilla/gapps/foss/custom; rename, OS information,
+    delete Android OS (keeping app data); profile management in AndroiX Manager.
+
+ -- Sohan <sohan@localhost>  Sat, 26 Dec 2026 12:00:00 +0600
+
+androix (0.13.0) trixie; urgency=medium
+
+  * Drag and drop on the AndroiX window: APKs are installed, other files are copied
+    to Download/AndroiX and opened or shared (androix drop).
+  * USB passthrough with a per-device allow list and re-plug handling (androix usb).
+  * Clipboard sync switch in AndroiX Manager; "androix clipboard on|off".
+  * Fix: a bridge started by systemd ignored the saved clipboard setting.
+
+ -- Sohan <sohan@localhost>  Fri, 25 Dec 2026 12:00:00 +0600
+
+androix (0.12.0) trixie; urgency=medium
+
+  * Graphics: linux-dmabuf in the display bridge, so Android can render on the GPU.
+  * GPU acceleration on/off (androix display gpu, AndroiX Manager); applied at every
+    container start, with software fallback and a status that checks real frames.
+  * Choose minigbm for vendor images built for it; dismiss xdg popups instead of
+    disconnecting; no frame callbacks for a minimized desktop window.
+  * New build dependency: libgbm-dev.
+
+ -- Sohan <sohan@localhost>  Thu, 24 Dec 2026 12:00:00 +0000
+
+androix (0.11.1) trixie; urgency=medium
+
+  * Fix a systemd ordering cycle that dropped the display bridge at login.
+  * postinst: refresh the Android configuration only on an initialised system.
+  * purge: remove /var/lib/waydroid safely; user data and backups are kept.
+  * Require the Python version the bundled gbinder was built for.
+  * Install ANDROIX.md; force executable bits; do not ship __pycache__.
+
+ -- Sohan <sohan@localhost>  Thu, 24 Dec 2026 12:00:00 +0600
+
 androix (0.11.0) trixie; urgency=medium
 
   * First packaged release of AndroiX (Phase 11).
