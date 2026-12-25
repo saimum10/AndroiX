@@ -3,7 +3,6 @@
 #
 #   androix input                          show the settings and the hotkeys
 #   androix input set KEY VALUE            keyboard auto|raw, pointer mouse|touch, right-click secondary|back, paste ...
-#   androix input set hardware-keyboard on|off   off: no PC keyboard in Android (games show touch controls)
 #   androix input hotkey ACTION COMBO      e.g. back ctrl+b, or `none` to disable
 #   androix input reset                    back to the defaults
 #   androix input key back|home|recents|menu
@@ -62,8 +61,6 @@ def bridge_accepts_hotkey(action, combo, environ=None, run=subprocess.run):
 def _show(cfg, out):
     for key in inputcfg.DEFAULTS:
         out("{:<12} {}   ({})".format(key + ":", cfg[key], " | ".join(inputcfg.CHOICES[key])))
-    for key, default in inputcfg.SYSTEM_DEFAULTS.items():
-        out("{}: {}   ({})".format(key, cfg.get(key, default), " | ".join(inputcfg.SYSTEM_CHOICES[key])))
     out("hotkeys:")
     for action, default in inputcfg.HOTKEYS.items():
         out("  {:<16} {}".format(action, cfg["hotkeys"].get(action, default)))
@@ -239,10 +236,6 @@ def input_command(args, out=print, send=send_control, accepts=bridge_accepts_hot
             key, value = values
             inputcfg.check(key, value)
             cfg[key] = value
-            if key in inputcfg.SYSTEM_CHOICES:
-                inputcfg.save(cfg)
-                out("Saved. It applies after: androix stop && androix start")
-                return runtime.EXIT_OK
             messages = ["set {} {}".format(key, value)]
         elif op == "hotkey":
             action, combo = values

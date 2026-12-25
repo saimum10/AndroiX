@@ -173,10 +173,10 @@ index 0000000..f8698c2
 +            --notes "AndroiX $VERSION - build of commit $GITHUB_SHA. Contents: the Debian 13 package (.deb), staged install tree (androix-$VERSION-stage.tar.gz, includes the X11 bridge), the bridge and test-client binaries, and a synthetic benchmark. Whether Android shows up in the X11 window is verified on real hardware, not by this build (see ANDROIX.md)."
 diff --git a/ANDROIX.md b/ANDROIX.md
 new file mode 100644
-index 0000000..b3a6351
+index 0000000..65dca2a
 --- /dev/null
 +++ b/ANDROIX.md
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,302 @@
 +# AndroiX (Waydroid source-এর ওপর patch)
 +
 +**Debian package:** `scripts/build-deb.sh` — বিস্তারিত `docs/USER_GUIDE.md`।
@@ -349,18 +349,10 @@ index 0000000..b3a6351
 +androix input set pointer touch      # mouse | touch
 +androix input set right-click back   # secondary | back
 +androix input set keyboard raw       # Android-এর নিজের IME; auto = host IME (বাংলা)
-+androix input set hardware-keyboard off   # গেমে touch control দেখাবে; on = PC keyboard (ডিফল্ট)
 +androix input hotkey back ctrl+b     # back home recents menu fullscreen release-pointer; none = বন্ধ
 +androix input type "বাংলা লেখা"
 +```
 +ডিফল্ট hotkey: Back `Alt+Left`, Home `Alt+Home`, Recents `Alt+Up`, Menu `Alt+Down`, Fullscreen `F11`, pointer ছাড়া `Ctrl+Alt+P`। বিস্তারিত ও সীমা: `docs/PHASE6_REPORT.md`।
-+
-+### Hardware keyboard অন/অফ
-+`off` করলে Android আর PC keyboard দেখতে পায় না, তাই গেম ফোনের মতো touch control দেখায় এবং on-screen keyboard আসে। Settings অ্যাপের Devices পাতাতেও switch আছে। বদলানোর পর `androix stop && androix start` দিন।
-+
-+`off` অবস্থায় PC থেকে কোনো key Android-এ যায় না: টাইপিং, `androix input type`, Back/Home/Recents/Menu hotkey ও right-click Back কাজ করে না। Game mode (`Ctrl+Alt+G`, key থেকে touch) আগের মতো থাকে।
-+
-+যাচাই: `sudo androix shell dumpsys input | grep wayland_keyboard` — `off` অবস্থায় device তালিকায় এটি থাকার কথা নয়।
 +
 +## ব্যবহার (Phase 8: অ্যাপ, Settings, Launcher)
 +```bash
@@ -20051,84 +20043,6 @@ index 0000000..dbb0517
 +                           text=True, timeout=120)
 +        self.assertEqual(r.returncode, 0, r.stderr)
 +        self.assertNotIn("Traceback", r.stderr)
-diff --git a/tests/test_hwkeyboard.py b/tests/test_hwkeyboard.py
-new file mode 100644
-index 0000000..1f91dd2
---- /dev/null
-+++ b/tests/test_hwkeyboard.py
-@@ -0,0 +1,72 @@
-+# SPDX-License-Identifier: GPL-3.0-or-later
-+import os
-+import tempfile
-+import unittest
-+import xml.etree.ElementTree as ET
-+from unittest import mock
-+
-+from tests import _engine  # noqa: F401  (stand-in for gbinder, before tools.helpers)
-+import tools.config
-+from tools.helpers import hwkeyboard, images, inputcfg
-+
-+
-+class HardwareKeyboard(unittest.TestCase):
-+    def setUp(self):
-+        self.tmp = tempfile.TemporaryDirectory()
-+        self.addCleanup(self.tmp.cleanup)
-+        self.overlay = os.path.join(self.tmp.name, "overlay")
-+        self.image = os.path.join(self.tmp.name, "rootfs")
-+        self.path = os.path.join(self.overlay, hwkeyboard.RELATIVE)
-+
-+    def names(self):
-+        return [d.get("name") for d in ET.parse(self.path).getroot()]
-+
-+    def test_off_then_on(self):
-+        self.assertTrue(hwkeyboard.apply(self.overlay, self.image, False))
-+        self.assertTrue(hwkeyboard.apply(self.overlay, self.image, False))
-+        self.assertEqual(self.names(), ["wayland_keyboard"])
-+        self.assertTrue(hwkeyboard.apply(self.overlay, self.image, True))
-+        self.assertFalse(os.path.exists(self.path))
-+
-+    def test_keeps_the_list_of_the_image(self):
-+        image = os.path.join(self.image, hwkeyboard.RELATIVE)
-+        os.makedirs(os.path.dirname(image))
-+        with open(image, "w") as f:
-+            f.write('<devices>\n<device name="other" />\n</devices>\n')
-+        hwkeyboard.apply(self.overlay, self.image, False)
-+        self.assertEqual(self.names(), ["other", "wayland_keyboard"])
-+
-+    def test_a_file_of_the_user_is_left_alone(self):
-+        os.makedirs(os.path.dirname(self.path))
-+        with open(self.path, "w") as f:
-+            f.write("<devices/>")
-+        for enabled in (False, True):
-+            hwkeyboard.apply(self.overlay, self.image, enabled)
-+            with open(self.path) as f:
-+                self.assertEqual(f.read(), "<devices/>")
-+
-+    def test_setting_is_saved_and_not_passed_to_the_bridge(self):
-+        env = {"XDG_CONFIG_HOME": self.tmp.name}
-+        cfg = inputcfg.load(env)
-+        inputcfg.check("hardware-keyboard", "off")
-+        cfg["hardware-keyboard"] = "off"
-+        inputcfg.save(cfg, env)
-+        self.assertEqual(inputcfg.load(env)["hardware-keyboard"], "off")
-+        self.assertEqual(inputcfg.bridge_args(inputcfg.load(env)), [])
-+
-+    def test_container_start_follows_the_session(self):
-+        defaults = {"overlay": self.overlay, "rootfs": self.image,
-+                    "overlay_rw": self.tmp.name, "overlay_work": self.tmp.name}
-+        with mock.patch.dict(tools.config.defaults, defaults), \
-+                mock.patch.object(tools.config, "load", return_value={"waydroid": {"mount_overlays": "True"}}), \
-+                mock.patch.object(images.helpers, "mount"), \
-+                mock.patch.object(images, "make_prop"):
-+            args = mock.MagicMock()
-+            images.mount_rootfs(args, self.tmp.name, {"hardware_keyboard": "off"})
-+            self.assertEqual(self.names(), ["wayland_keyboard"])
-+            images.mount_rootfs(args, self.tmp.name, {})
-+            self.assertFalse(os.path.exists(self.path))
-+
-+
-+if __name__ == "__main__":
-+    unittest.main()
 diff --git a/tests/test_icon.py b/tests/test_icon.py
 new file mode 100644
 index 0000000..ed5a0c6
@@ -26636,16 +26550,15 @@ index 6044520..f99a028 100644
              grid.set_hexpand(True)
 diff --git a/tools/actions/inputctl.py b/tools/actions/inputctl.py
 new file mode 100644
-index 0000000..fafe66a
+index 0000000..48aa61f
 --- /dev/null
 +++ b/tools/actions/inputctl.py
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,256 @@
 +# AndroiX (Phase 6): `androix input`.
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +#
 +#   androix input                          show the settings and the hotkeys
 +#   androix input set KEY VALUE            keyboard auto|raw, pointer mouse|touch, right-click secondary|back, paste ...
-+#   androix input set hardware-keyboard on|off   off: no PC keyboard in Android (games show touch controls)
 +#   androix input hotkey ACTION COMBO      e.g. back ctrl+b, or `none` to disable
 +#   androix input reset                    back to the defaults
 +#   androix input key back|home|recents|menu
@@ -26704,8 +26617,6 @@ index 0000000..fafe66a
 +def _show(cfg, out):
 +    for key in inputcfg.DEFAULTS:
 +        out("{:<12} {}   ({})".format(key + ":", cfg[key], " | ".join(inputcfg.CHOICES[key])))
-+    for key, default in inputcfg.SYSTEM_DEFAULTS.items():
-+        out("{}: {}   ({})".format(key, cfg.get(key, default), " | ".join(inputcfg.SYSTEM_CHOICES[key])))
 +    out("hotkeys:")
 +    for action, default in inputcfg.HOTKEYS.items():
 +        out("  {:<16} {}".format(action, cfg["hotkeys"].get(action, default)))
@@ -26881,10 +26792,6 @@ index 0000000..fafe66a
 +            key, value = values
 +            inputcfg.check(key, value)
 +            cfg[key] = value
-+            if key in inputcfg.SYSTEM_CHOICES:
-+                inputcfg.save(cfg)
-+                out("Saved. It applies after: androix stop && androix start")
-+                return runtime.EXIT_OK
 +            messages = ["set {} {}".format(key, value)]
 +        elif op == "hotkey":
 +            action, combo = values
@@ -28240,21 +28147,18 @@ index 0000000..1828c70
 +                print("{}:\t{}".format(key, value))
 +    return EXIT_OK if info["session"] == "RUNNING" else EXIT_NOT_RUNNING
 diff --git a/tools/actions/session_manager.py b/tools/actions/session_manager.py
-index 4e8426c..8742605 100644
+index 4e8426c..f2417c5 100644
 --- a/tools/actions/session_manager.py
 +++ b/tools/actions/session_manager.py
-@@ -4,8 +4,10 @@ import logging
- import os
- import signal
+@@ -6,6 +6,7 @@ import signal
  import sys
-+import tools.helpers.inputcfg
  import tools.config
  import tools.helpers.ipc
 +import tools.helpers.profiles
  from tools import services
  import dbus
  import dbus.service
-@@ -24,6 +26,16 @@ class DbusSessionManager(dbus.service.Object):
+@@ -24,6 +25,16 @@ class DbusSessionManager(dbus.service.Object):
          do_stop(self.args, self.looper)
          stop_container(quit_session=False)
  
@@ -28271,7 +28175,7 @@ index 4e8426c..8742605 100644
  def handle_disconnect(args, looper):
      do_stop(args, looper)
      stop_container(quit_session=False)
-@@ -37,6 +49,11 @@ def service(args, looper):
+@@ -37,6 +48,11 @@ def service(args, looper):
      _session_manager = DbusSessionManager(looper, dbus.SessionBus(), '/SessionManager', args)
      looper.run()
  
@@ -28283,7 +28187,7 @@ index 4e8426c..8742605 100644
  def start(args, unlocked_cb=None, background=True):
      try:
          _name = dbus.service.BusName("id.waydro.Session", dbus.SessionBus(), do_not_queue=True)
-@@ -46,31 +63,55 @@ def start(args, unlocked_cb=None, background=True):
+@@ -46,31 +62,55 @@ def start(args, unlocked_cb=None, background=True):
              unlocked_cb()
          return
  
@@ -28354,13 +28258,10 @@ index 4e8426c..8742605 100644
      if dpi == "":
          dpi = os.getenv("GRID_UNIT_PX")
          if dpi is not None:
-@@ -81,6 +122,15 @@ def start(args, unlocked_cb=None, background=True):
+@@ -81,6 +121,12 @@ def start(args, unlocked_cb=None, background=True):
  
      session["background_start"] = "true" if background else "false"
  
-+    # AndroiX: the root container service cannot read the user's settings, so they go with the session
-+    session["hardware_keyboard"] = tools.helpers.inputcfg.load().get("hardware-keyboard", "on")
-+
 +    # AndroiX Phase 5: `androix start` passes the window mode (desktop | multi); Android reads it as
 +    # persist.waydroid.multi_windows. Absent = leave whatever Android has.
 +    wmode = os.environ.get("ANDROIX_MODE", "")
@@ -28370,7 +28271,7 @@ index 4e8426c..8742605 100644
      mainloop = GLib.MainLoop()
  
      def sigint_handler(data):
-@@ -101,8 +151,8 @@ def start(args, unlocked_cb=None, background=True):
+@@ -101,8 +147,8 @@ def start(args, unlocked_cb=None, background=True):
          if e.get_dbus_name().startswith("org.freedesktop.DBus.Python"):
              logging.error(e.get_dbus_message().splitlines()[-1])
          else:
@@ -29147,10 +29048,10 @@ index 0000000..1da62a7
 +# AndroiX (Phase 10): the Manager window. model.py is toolkit-free; app.py is the GTK4 view.
 diff --git a/tools/gui/app.py b/tools/gui/app.py
 new file mode 100644
-index 0000000..cc0a882
+index 0000000..6eb58e7
 --- /dev/null
 +++ b/tools/gui/app.py
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,694 @@
 +# AndroiX (Phase 10): AndroiX Manager (GTK4 + libadwaita >= 1.5).
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +import os
@@ -29183,7 +29084,7 @@ index 0000000..cc0a882
 +    from tools.actions import desktopctl
 +    from tools.gui import model
 +    from tools.gui.gameeditor import GameEditor
-+    from tools.helpers import clipcfg, desktop, dropcfg, inputcfg
++    from tools.helpers import clipcfg, desktop, dropcfg
 +
 +    def button(label, callback, css=None):
 +        b = Gtk.Button(label=label)
@@ -29312,15 +29213,6 @@ index 0000000..cc0a882
 +            self.drop_choice.connect("notify::selected", self.on_drop_choice)
 +            sharing.add(self.drop_choice)
 +            page.add(sharing)
-+            keys = Adw.PreferencesGroup()
-+            keys.set_title("Keyboard")
-+            self.hw_keyboard = Adw.SwitchRow()
-+            self.hw_keyboard.set_title("Use the PC keyboard in Android")
-+            self.hw_keyboard.set_subtitle("Off: games show touch controls, as on a phone. "
-+                                          "Restart AndroiX to apply.")
-+            self.hw_keyboard.connect("notify::active", self.on_hw_keyboard)
-+            keys.add(self.hw_keyboard)
-+            page.add(keys)
 +            self.usb_group = Adw.PreferencesGroup()
 +            self.usb_group.set_title("USB devices")
 +            self.usb_group.set_description("An allowed device can be used by Android apps. "
@@ -29336,20 +29228,7 @@ index 0000000..cc0a882
 +            self.clipboard.set_active(mode != "off")
 +            self.clipboard.set_subtitle("Text is copied " + clipcfg.MODE_TEXT[mode] if mode != "off" else "Off")
 +            self.drop_choice.set_selected(dropcfg.ACTIONS.index(dropcfg.load()))
-+            self.hw_keyboard.set_active(inputcfg.load().get("hardware-keyboard", "on") == "on")
 +            self.setting_switch = False
-+
-+        def on_hw_keyboard(self, *_):
-+            if self.setting_switch:
-+                return
-+            try:
-+                cfg = inputcfg.load()
-+                cfg["hardware-keyboard"] = "on" if self.hw_keyboard.get_active() else "off"
-+                inputcfg.save(cfg)
-+                self.toast("Saved. Stop and start AndroiX to apply.")
-+            except OSError as e:
-+                self.toast("Keyboard: {}".format(e))
-+                self.show_sharing()
 +
 +        def on_clipboard(self, *_):
 +            if self.setting_switch or self.clipboard.get_active() == (clipcfg.load() != "off"):
@@ -31914,76 +31793,11 @@ index 92190ab..1da1c83 100644
      if node:
          if not os.path.exists(node):
              raise OSError("The specified drm_device {} does not exist".format(node))
-diff --git a/tools/helpers/hwkeyboard.py b/tools/helpers/hwkeyboard.py
-new file mode 100644
-index 0000000..af04321
---- /dev/null
-+++ b/tools/helpers/hwkeyboard.py
-@@ -0,0 +1,51 @@
-+# AndroiX: "hardware-keyboard off". Android's input service ignores the devices listed in
-+# /system/etc/excluded-input-devices.xml; the file is put into the overlay of the system image.
-+# SPDX-License-Identifier: GPL-3.0-or-later
-+import logging
-+import os
-+
-+# the keyboard the Waydroid hwcomposer creates from the Wayland seat
-+DEVICE = "wayland_keyboard"
-+RELATIVE = os.path.join("system", "etc", "excluded-input-devices.xml")
-+MARKER = "<!-- AndroiX: hardware-keyboard off -->"
-+
-+
-+def _read(path):
-+    try:
-+        with open(path, encoding="utf-8", errors="replace") as f:
-+            return f.read()
-+    except FileNotFoundError:
-+        return None
-+
-+
-+def content(image_xml=None):
-+    """The list of the image (if it has one) plus the Wayland keyboard."""
-+    entry = '    {}\n    <device name="{}" />\n'.format(MARKER, DEVICE)
-+    if image_xml and "</devices>" in image_xml:
-+        head, _, tail = image_xml.rpartition("</devices>")
-+        return head + entry + "</devices>" + tail
-+    return '<?xml version="1.0" encoding="utf-8"?>\n<devices>\n' + entry + "</devices>\n"
-+
-+
-+def apply(overlay_dir, image_dir, enabled):
-+    """enabled: Android may use the keyboard. False if a file that is not ours is in the way."""
-+    path = os.path.join(overlay_dir, RELATIVE)
-+    old = _read(path)
-+    ours = old is not None and MARKER in old
-+    if enabled:
-+        if ours:
-+            os.remove(path)
-+        return True
-+    if old is not None and not ours:
-+        logging.warning("hardware-keyboard off not applied: %s exists and was not written by AndroiX", path)
-+        return False
-+    folder = overlay_dir
-+    for part in os.path.dirname(RELATIVE).split(os.sep):
-+        folder = os.path.join(folder, part)
-+        if not os.path.isdir(folder):
-+            os.makedirs(folder)
-+            os.chmod(folder, 0o755)     # an overlay directory's mode is what Android sees
-+    with open(path, "w", encoding="utf-8") as f:
-+        f.write(content(_read(os.path.join(image_dir, RELATIVE))))
-+    os.chmod(path, 0o644)
-+    return True
 diff --git a/tools/helpers/images.py b/tools/helpers/images.py
-index 36bd09b..6a17d35 100644
+index 36bd09b..94a588e 100644
 --- a/tools/helpers/images.py
 +++ b/tools/helpers/images.py
-@@ -8,6 +8,7 @@ import shutil
- import os
- import tools.config
- from contextlib import suppress
-+import tools.helpers.hwkeyboard
- from tools import helpers
- from shutil import which
- 
-@@ -145,6 +146,8 @@ def make_prop(args, cfg, full_props_path):
+@@ -145,6 +145,8 @@ def make_prop(args, cfg, full_props_path):
      add_prop("waydroid.host.gid", "group_id")
      add_prop("waydroid.host_data_path", "waydroid_data")
      add_prop("waydroid.background_start", "background_start")
@@ -31992,27 +31806,7 @@ index 36bd09b..6a17d35 100644
      props.append("waydroid.xdg_runtime_dir=" + tools.config.defaults["container_xdg_runtime_dir"])
      props.append("waydroid.pulse_runtime_path=" + tools.config.defaults["container_pulse_runtime_path"])
      props.append("waydroid.wayland_display=" + tools.config.defaults["container_wayland_display"])
-@@ -163,6 +166,9 @@ def mount_rootfs(args, images_dir, session):
-     cfg = tools.config.load(args)
-     helpers.mount.mount(args, images_dir + "/system.img",
-                         tools.config.defaults["rootfs"], umount=True)
-+    # AndroiX: written before the overlay is mounted (a lower directory must not change under it)
-+    keyboard = session.get("hardware_keyboard", "on") != "off"
-+    helpers.hwkeyboard.apply(tools.config.defaults["overlay"], tools.config.defaults["rootfs"], keyboard)
-     if cfg["waydroid"]["mount_overlays"] == "True":
-         try:
-             helpers.mount.mount_overlay(args, [tools.config.defaults["overlay"],
-@@ -175,6 +181,9 @@ def mount_rootfs(args, images_dir, session):
-             tools.config.save(args, cfg)
-             logging.warning("Mounting overlays failed. The feature has been disabled.")
- 
-+    if not keyboard and cfg["waydroid"]["mount_overlays"] != "True":
-+        logging.warning("hardware-keyboard off has no effect: overlays are disabled (mount_overlays)")
-+
-     helpers.mount.mount(args, images_dir + "/vendor.img",
-                            tools.config.defaults["rootfs"] + "/vendor")
-     if cfg["waydroid"]["mount_overlays"] == "True":
-@@ -197,6 +206,11 @@ def mount_rootfs(args, images_dir, session):
+@@ -197,6 +199,11 @@ def mount_rootfs(args, images_dir, session):
                  args, "/vendor/odm", tools.config.defaults["rootfs"] + "/odm_extra")
  
      make_prop(args, session, args.work + "/waydroid.prop")
@@ -32026,10 +31820,10 @@ index 36bd09b..6a17d35 100644
  
 diff --git a/tools/helpers/inputcfg.py b/tools/helpers/inputcfg.py
 new file mode 100644
-index 0000000..29eb36a
+index 0000000..a13a25c
 --- /dev/null
 +++ b/tools/helpers/inputcfg.py
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,218 @@
 +# AndroiX (Phase 6): input preferences -- pure helpers (~/.config/androix/input.json).
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +import json
@@ -32044,10 +31838,6 @@ index 0000000..29eb36a
 +    "right-click": ("secondary", "back"),
 +    "paste": ("auto", "wayland", "x11"),    # how composed text reaches Android
 +}
-+# Settings of the Android container, not of the bridge: they apply when AndroiX is started again.
-+# hardware-keyboard off: Android sees no PC keyboard, so games show their touch controls (like a phone).
-+SYSTEM_CHOICES = {"hardware-keyboard": ("on", "off")}
-+SYSTEM_DEFAULTS = {"hardware-keyboard": "on"}
 +DEFAULTS = {"keyboard": "auto", "pointer": "mouse", "right-click": "secondary", "paste": "auto"}
 +HOTKEYS = {"back": "alt+Left", "home": "alt+Home", "recents": "alt+Up", "menu": "alt+Down",
 +           "fullscreen": "F11", "release-pointer": "ctrl+alt+p", "game-mode": "ctrl+alt+g"}
@@ -32163,11 +31953,10 @@ index 0000000..29eb36a
 +
 +
 +def check(key, value):
-+    choices = dict(CHOICES, **SYSTEM_CHOICES)
-+    if key not in choices:
-+        raise InputError("unknown setting '{}' (choose from {})".format(key, ", ".join(choices)))
-+    if value not in choices[key]:
-+        raise InputError("bad {} '{}' (choose from {})".format(key, value, ", ".join(choices[key])))
++    if key not in CHOICES:
++        raise InputError("unknown setting '{}' (choose from {})".format(key, ", ".join(CHOICES)))
++    if value not in CHOICES[key]:
++        raise InputError("bad {} '{}' (choose from {})".format(key, value, ", ".join(CHOICES[key])))
 +
 +
 +def check_hotkey(action, combo):
@@ -32222,8 +32011,7 @@ index 0000000..29eb36a
 +def save(cfg, environ=None):
 +    path = config_path(environ)
 +    os.makedirs(os.path.dirname(path), exist_ok=True)
-+    defaults = dict(DEFAULTS, **SYSTEM_DEFAULTS)
-+    data = {k: v for k, v in cfg.items() if k in defaults and v != defaults[k]}
++    data = {k: v for k, v in cfg.items() if k in DEFAULTS and v != DEFAULTS[k]}
 +    if cfg.get("hotkeys"):
 +        data["hotkeys"] = cfg["hotkeys"]
 +    if cfg.get("game"):

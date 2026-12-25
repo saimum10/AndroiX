@@ -4,7 +4,6 @@ import logging
 import os
 import signal
 import sys
-import tools.helpers.inputcfg
 import tools.config
 import tools.helpers.ipc
 import tools.helpers.profiles
@@ -121,9 +120,6 @@ def start(args, unlocked_cb=None, background=True):
     session["lcd_density"] = dpi
 
     session["background_start"] = "true" if background else "false"
-
-    # AndroiX: the root container service cannot read the user's settings, so they go with the session
-    session["hardware_keyboard"] = tools.helpers.inputcfg.load().get("hardware-keyboard", "on")
 
     # AndroiX Phase 5: `androix start` passes the window mode (desktop | multi); Android reads it as
     # persist.waydroid.multi_windows. Absent = leave whatever Android has.

@@ -30,7 +30,7 @@ def make_application(Adw, Gio, GLib, Gtk):
     from tools.actions import desktopctl
     from tools.gui import model
     from tools.gui.gameeditor import GameEditor
-    from tools.helpers import clipcfg, desktop, dropcfg, inputcfg
+    from tools.helpers import clipcfg, desktop, dropcfg
 
     def button(label, callback, css=None):
         b = Gtk.Button(label=label)
@@ -159,15 +159,6 @@ def make_application(Adw, Gio, GLib, Gtk):
             self.drop_choice.connect("notify::selected", self.on_drop_choice)
             sharing.add(self.drop_choice)
             page.add(sharing)
-            keys = Adw.PreferencesGroup()
-            keys.set_title("Keyboard")
-            self.hw_keyboard = Adw.SwitchRow()
-            self.hw_keyboard.set_title("Use the PC keyboard in Android")
-            self.hw_keyboard.set_subtitle("Off: games show touch controls, as on a phone. "
-                                          "Restart AndroiX to apply.")
-            self.hw_keyboard.connect("notify::active", self.on_hw_keyboard)
-            keys.add(self.hw_keyboard)
-            page.add(keys)
             self.usb_group = Adw.PreferencesGroup()
             self.usb_group.set_title("USB devices")
             self.usb_group.set_description("An allowed device can be used by Android apps. "
@@ -183,20 +174,7 @@ def make_application(Adw, Gio, GLib, Gtk):
             self.clipboard.set_active(mode != "off")
             self.clipboard.set_subtitle("Text is copied " + clipcfg.MODE_TEXT[mode] if mode != "off" else "Off")
             self.drop_choice.set_selected(dropcfg.ACTIONS.index(dropcfg.load()))
-            self.hw_keyboard.set_active(inputcfg.load().get("hardware-keyboard", "on") == "on")
             self.setting_switch = False
-
-        def on_hw_keyboard(self, *_):
-            if self.setting_switch:
-                return
-            try:
-                cfg = inputcfg.load()
-                cfg["hardware-keyboard"] = "on" if self.hw_keyboard.get_active() else "off"
-                inputcfg.save(cfg)
-                self.toast("Saved. Stop and start AndroiX to apply.")
-            except OSError as e:
-                self.toast("Keyboard: {}".format(e))
-                self.show_sharing()
 
         def on_clipboard(self, *_):
             if self.setting_switch or self.clipboard.get_active() == (clipcfg.load() != "off"):
