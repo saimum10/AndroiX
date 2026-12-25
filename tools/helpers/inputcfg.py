@@ -12,6 +12,10 @@ CHOICES = {
     "right-click": ("secondary", "back"),
     "paste": ("auto", "wayland", "x11"),    # how composed text reaches Android
 }
+# Settings of the Android container, not of the bridge: they apply when AndroiX is started again.
+# hardware-keyboard off: Android sees no PC keyboard, so games show their touch controls (like a phone).
+SYSTEM_CHOICES = {"hardware-keyboard": ("on", "off")}
+SYSTEM_DEFAULTS = {"hardware-keyboard": "on"}
 DEFAULTS = {"keyboard": "auto", "pointer": "mouse", "right-click": "secondary", "paste": "auto"}
 HOTKEYS = {"back": "alt+Left", "home": "alt+Home", "recents": "alt+Up", "menu": "alt+Down",
            "fullscreen": "F11", "release-pointer": "ctrl+alt+p", "game-mode": "ctrl+alt+g"}
@@ -127,10 +131,11 @@ def config_path(environ=None):
 
 
 def check(key, value):
-    if key not in CHOICES:
-        raise InputError("unknown setting '{}' (choose from {})".format(key, ", ".join(CHOICES)))
-    if value not in CHOICES[key]:
-        raise InputError("bad {} '{}' (choose from {})".format(key, value, ", ".join(CHOICES[key])))
+    choices = dict(CHOICES, **SYSTEM_CHOICES)
+    if key not in choices:
+        raise InputError("unknown setting '{}' (choose from {})".format(key, ", ".join(choices)))
+    if value not in choices[key]:
+        raise InputError("bad {} '{}' (choose from {})".format(key, value, ", ".join(choices[key])))
 
 
 def check_hotkey(action, combo):
@@ -185,7 +190,8 @@ def load(environ=None):
 def save(cfg, environ=None):
     path = config_path(environ)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    data = {k: v for k, v in cfg.items() if k in DEFAULTS and v != DEFAULTS[k]}
+    defaults = dict(DEFAULTS, **SYSTEM_DEFAULTS)
+    data = {k: v for k, v in cfg.items() if k in defaults and v != defaults[k]}
     if cfg.get("hotkeys"):
         data["hotkeys"] = cfg["hotkeys"]
     if cfg.get("game"):

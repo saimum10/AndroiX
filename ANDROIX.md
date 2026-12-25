@@ -170,10 +170,18 @@ androix input                        # সেটিং ও hotkey
 androix input set pointer touch      # mouse | touch
 androix input set right-click back   # secondary | back
 androix input set keyboard raw       # Android-এর নিজের IME; auto = host IME (বাংলা)
+androix input set hardware-keyboard off   # গেমে touch control দেখাবে; on = PC keyboard (ডিফল্ট)
 androix input hotkey back ctrl+b     # back home recents menu fullscreen release-pointer; none = বন্ধ
 androix input type "বাংলা লেখা"
 ```
 ডিফল্ট hotkey: Back `Alt+Left`, Home `Alt+Home`, Recents `Alt+Up`, Menu `Alt+Down`, Fullscreen `F11`, pointer ছাড়া `Ctrl+Alt+P`। বিস্তারিত ও সীমা: `docs/PHASE6_REPORT.md`।
+
+### Hardware keyboard অন/অফ
+`off` করলে Android আর PC keyboard দেখতে পায় না, তাই গেম ফোনের মতো touch control দেখায় এবং on-screen keyboard আসে। Settings অ্যাপের Devices পাতাতেও switch আছে। বদলানোর পর `androix stop && androix start` দিন।
+
+`off` অবস্থায় PC থেকে কোনো key Android-এ যায় না: টাইপিং, `androix input type`, Back/Home/Recents/Menu hotkey ও right-click Back কাজ করে না। Game mode (`Ctrl+Alt+G`, key থেকে touch) আগের মতো থাকে।
+
+যাচাই: `sudo androix shell dumpsys input | grep wayland_keyboard` — `off` অবস্থায় device তালিকায় এটি থাকার কথা নয়।
 
 ## ব্যবহার (Phase 8: অ্যাপ, Settings, Launcher)
 ```bash

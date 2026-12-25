@@ -8,6 +8,7 @@ import shutil
 import os
 import tools.config
 from contextlib import suppress
+import tools.helpers.hwkeyboard
 from tools import helpers
 from shutil import which
 
@@ -165,6 +166,9 @@ def mount_rootfs(args, images_dir, session):
     cfg = tools.config.load(args)
     helpers.mount.mount(args, images_dir + "/system.img",
                         tools.config.defaults["rootfs"], umount=True)
+    # AndroiX: written before the overlay is mounted (a lower directory must not change under it)
+    keyboard = session.get("hardware_keyboard", "on") != "off"
+    helpers.hwkeyboard.apply(tools.config.defaults["overlay"], tools.config.defaults["rootfs"], keyboard)
     if cfg["waydroid"]["mount_overlays"] == "True":
         try:
             helpers.mount.mount_overlay(args, [tools.config.defaults["overlay"],
@@ -176,6 +180,9 @@ def mount_rootfs(args, images_dir, session):
             cfg["waydroid"]["mount_overlays"] = "False"
             tools.config.save(args, cfg)
             logging.warning("Mounting overlays failed. The feature has been disabled.")
+
+    if not keyboard and cfg["waydroid"]["mount_overlays"] != "True":
+        logging.warning("hardware-keyboard off has no effect: overlays are disabled (mount_overlays)")
 
     helpers.mount.mount(args, images_dir + "/vendor.img",
                            tools.config.defaults["rootfs"] + "/vendor")
